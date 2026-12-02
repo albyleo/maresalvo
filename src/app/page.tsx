@@ -39,7 +39,7 @@ export default async function HomePage() {
               </Button>
             </Link>
           </div>
-          <MapExplorer areas={areas} ghostNets={ghostNets} aisVessels={aisVessels} activationRequired />
+          <MapExplorer areas={areas} ghostNets={ghostNets} aisVessels={aisVessels} activationRequired deferUntilVisible />
         </div>
       </section>
 

@@ -39,6 +39,10 @@ export function OceanStory() {
       }
       const progressTarget = mobileProgress?.firstElementChild ?? progressRef.current;
       const sequence = mobile && canvasRef.current ? createOceanSequence(canvasRef.current) : null;
+      // The sticky scene is still visible just beyond the timeline endpoints.
+      // Let the scrub settle on its first/last frame before suspending decoding.
+      const sceneVisibility = sequence ? new IntersectionObserver(([entry]) => sequence.setActive(entry.isIntersecting)) : null;
+      sceneVisibility?.observe(root);
       if (!sequence) { video.src = mobile ? '/videos/tartaruga-scroll-mobile.mp4' : '/videos/tartaruga-scroll.mp4'; video.muted = true; video.load(); }
       const frames = root.querySelectorAll<HTMLElement>('.story-frame');
       const scene = root.querySelector<HTMLElement>('.story-scene');
@@ -82,7 +86,7 @@ export function OceanStory() {
           end: () => `+=${Math.max(1, root.offsetHeight - (scene?.offsetHeight ?? window.innerHeight))}`,
           scrub: mobile ? 0.2 : 0.65, invalidateOnRefresh: true,
           onRefresh: syncProgressVisibility,
-          onToggle: self => { sequence?.setActive(self.isActive); syncProgressVisibility(self); } },
+          onToggle: syncProgressVisibility },
       });
       timeline.to(playhead, { progress: 1, duration: 1, ease: 'none', onUpdate: scheduleSeek }, 0)
         .to(progressTarget, { scaleX: 1, duration: 1, ease: 'none' }, 0)
@@ -95,6 +99,7 @@ export function OceanStory() {
       ScrollTrigger.refresh();
       return () => {
         disposed = true;
+        sceneVisibility?.disconnect();
         sequence?.destroy();
         mobileProgress?.remove();
         cancelAnimationFrame(raf);
