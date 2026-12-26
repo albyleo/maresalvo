@@ -1,12 +1,15 @@
 import { satelliteTileUrl, type SatelliteRaster } from './data';
 
-// MapLibre asks for one image per tile. Process a newer day before an older
-// one, preferring the higher resolution only when the observation day ties.
+// SPM preserves the most recent 100 m measurement within the selected
+// window before filling gaps from the coarser 4 km grid. For chlorophyll
+// the most recent date still wins, with coastal detail breaking ties.
 export function orderedScenes(rasters: SatelliteRaster[]) {
   const scenes = rasters.flatMap(raster => [...new Set(raster.dates)].map(date => ({
-    layer: raster.layer, date, style: raster.style, coastal: raster.id === 'coastal-chlorophyll',
+    layer: raster.layer, date, style: raster.style, id: raster.id,
   })));
-  return scenes.sort((a, b) => b.date.localeCompare(a.date) || Number(b.coastal) - Number(a.coastal));
+  return scenes.sort((a, b) => Number(b.id === 'suspended-matter') - Number(a.id === 'suspended-matter')
+    || b.date.localeCompare(a.date)
+    || Number(b.id === 'coastal-chlorophyll') - Number(a.id === 'coastal-chlorophyll'));
 }
 
 /** The WMTS PNGs are already colour-mapped. Only copy valid, unclaimed pixels.
@@ -26,6 +29,35 @@ export function fillSatelliteGaps(output: Uint8ClampedArray, input: Uint8Clamped
 }
 
 export const TILE_SIZE = 512;
+
+// MapLibre bounds select whole tiles. Limit global data to a coarse study
+// envelope through land, closing the Atlantic and the Sea of Marmara at
+// the straits. The product itself supplies the detailed coastal mask.
+// West, east, south, north in degrees. The last narrow box keeps Saros Bay.
+const BASIN_EXTENTS = [
+  [-5.7, -4.5, 35, 37], [-4.5, -1, 34.5, 39.6], [-1, 2.6, 35, 42.6],
+  [2.6, 9.75, 35.6, 44.7], [9.75, 11, 32.5, 44.7], [11, 23, 30, 46],
+  [23, 26.55, 30, 41.05], [26.55, 29, 30, 39.95], [29, 36.6, 30, 37.25],
+  [26.55, 26.85, 40.55, 40.85],
+];
+
+export function mediterraneanTileRects(z: number, x: number, y: number) {
+  const scale = 2 ** z;
+  const edge = (v: number) => Math.max(0, Math.min(TILE_SIZE, Math.round(v * TILE_SIZE)));
+  const col = (lon: number) => edge((lon + 180) / 360 * scale - x);
+  const row = (lat: number) => edge((1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * scale - y);
+  return BASIN_EXTENTS
+    .map(([west, east, south, north]) => ({ x: col(west), y: row(north), width: col(east) - col(west), height: row(south) - row(north) }))
+    .filter(rect => rect.width && rect.height);
+}
+
+function isGlobal(raster: SatelliteRaster) {
+  return raster.id === 'secchi' || raster.id === 'basin-suspended-matter';
+}
+
+export function needsMosaic(rasters: SatelliteRaster[]) {
+  return rasters.length > 1 || rasters.some(raster => raster.dates.length > 1 || isGlobal(raster));
+}
 
 async function fetchTile(url: string, signal: AbortSignal) {
   const response = await fetch(url, { signal });
@@ -52,6 +84,7 @@ async function readPixels(context: CanvasRenderingContext2D, blob: Blob) {
  * verified catalogue. Only the numeric Web Mercator coordinates vary. */
 export function mosaicLoader(rasters: SatelliteRaster[]) {
   const templates = orderedScenes(rasters).map(scene => satelliteTileUrl(scene.layer, scene.date, scene.style, true));
+  const clipGlobal = rasters.some(isGlobal);
   return async ({ url }: { url: string }, controller: AbortController) => {
     const coords = new URL(url).pathname.match(/^\/(\d+)\/(\d+)\/(\d+)$/);
     if (!coords || !templates.length) throw new Error('Invalid satellite tile');
@@ -60,6 +93,13 @@ export function mosaicLoader(rasters: SatelliteRaster[]) {
     canvas.width = canvas.height = TILE_SIZE;
     const context = canvas.getContext('2d', { willReadFrequently: true });
     if (!context) throw new Error('Cannot compose satellite map');
+    if (clipGlobal) {
+      context.beginPath();
+      for (const rect of mediterraneanTileRects(Number(z), Number(x), Number(y))) {
+        context.rect(rect.x, rect.y, rect.width, rect.height);
+      }
+      context.clip();
+    }
     const result = context.createImageData(TILE_SIZE, TILE_SIZE);
     let remaining = TILE_SIZE * TILE_SIZE;
     const signal = controller.signal;

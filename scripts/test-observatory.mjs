@@ -57,7 +57,7 @@ test('AMP selection prefers a specific zone over an overlapping perimeter', () =
   assert.equal(protectedHit([]), undefined);
 });
 const { surveyForTheme, satelliteView, isSatelliteRecent, isSatelliteTheme, SATELLITES, satelliteTileUrl, satelliteLayer, filterObservations } = await import(dataUrl);
-const { orderedScenes, fillSatelliteGaps } = await import(await compiled('../src/features/observatory/satellite-mosaic.ts', { './data': dataUrl }));
+const { orderedScenes, fillSatelliteGaps, mediterraneanTileRects, needsMosaic } = await import(await compiled('../src/features/observatory/satellite-mosaic.ts', { './data': dataUrl }));
 const satelliteUrl = await compiled('../src/features/observatory/satellite.ts', {
   './data': dataUrl, 'fast-xml-parser': import.meta.resolve('fast-xml-parser'),
 });
@@ -145,6 +145,73 @@ test('one valid colour per pixel, newest first, coastal detail wins ties, gaps s
   assert.equal(apply(yellow, yellow, yellow, empty), 0);
   assert.deepEqual([...out], [blue, green, blue, empty].flat());
   assert.throws(() => apply(blue));
+});
+test('SPM keeps the latest valid coastal detail within the selected window and fills only gaps from GlobColour', () => {
+  const recent = '2026-11-19T00:00:00.000Z', older = '2026-11-17T00:00:00.000Z', outside = '2026-11-12T00:00:00.000Z';
+  const basin = { layer: satelliteLayer('basin-suspended-matter', false), dates: [recent, older] };
+  const coast = { layer: satelliteLayer('suspended-matter', false), dates: [older, outside] };
+  const data = { 'basin-suspended-matter': basin, 'suspended-matter': coast };
+  const daily = satelliteView('suspended-matter', data, '');
+  assert.equal(daily.date, older);
+  assert.deepEqual(orderedScenes(daily.rasters).map(s => s.layer), [coast.layer, basin.layer]);
+  assert.equal(daily.rasters[0].style, daily.rasters[1].style);
+  const weekly = satelliteView('suspended-matter', data, '', 'week');
+  const scenes = orderedScenes(weekly.rasters);
+  assert.deepEqual(scenes.map(s => [s.layer, s.date]), [[coast.layer, older], [basin.layer, recent], [basin.layer, older]]);
+  const out = new Uint8ClampedArray(8);
+  for (const scene of scenes) fillSatelliteGaps(out, new Uint8ClampedArray(scene.layer === coast.layer
+    ? [11, 0, 0, 255, 0, 0, 0, 0] : [22, 0, 0, 255, scene.date === recent ? 33 : 44, 0, 0, 255]));
+  assert.deepEqual([...out], [11, 0, 0, 255, 33, 0, 0, 255]);
+  assert.deepEqual(satelliteView('suspended-matter', data, recent).rasters.map(r => r.layer), [basin.layer]);
+  for (const [id, source] of Object.entries(data)) {
+    assert.deepEqual(satelliteView('suspended-matter', { [id]: source }, '').rasters.map(r => r.layer), [source.layer]);
+  }
+  const month = '2026-10-01T00:00:00.000Z';
+  const months = Object.fromEntries(Object.keys(data).map(id => [id, { layer: satelliteLayer(id, true), dates: [month] }]));
+  const monthly = orderedScenes(satelliteView('suspended-matter', months, '', 'month').rasters);
+  assert.deepEqual(monthly.map(s => s.id), ['suspended-matter', 'basin-suspended-matter']);
+  assert.ok(monthly.every(s => s.date === month && s.layer.includes('P1M') && s.layer.endsWith('/SPM')));
+});
+test('Secchi, KD490, SPM and turbidity validate provider units and stay distinct in each period', () => {
+  const variables = [
+    ['secchi', 'ZSD', 'm', 'm', 'GLO'],
+    ['kd490', 'KD490', 'm^-1', 'm⁻¹', 'MED'],
+    ['basin-suspended-matter', 'SPM', 'g/m3', 'g/m³', 'GLO'],
+    ['turbidity', 'TUR', 'FNU', 'FNU', 'MED'],
+  ];
+  for (const [id, variable, providerUnit, unit, region] of variables) {
+    const config = SATELLITES[id];
+    const xml = capabilities('2026-11-19T00:00:00Z', providerUnit).replace(layer, config.layer);
+    const parsed = parseSatelliteCapabilities(xml, now, id);
+    assert.equal(parsed.unit, unit);
+    assert.throws(() => parseSatelliteCapabilities(xml.replace(`<Unit>${providerUnit}`, '<Unit>wrong'), now, id));
+    for (const monthly of [false, true]) {
+      const path = satelliteLayer(id, monthly);
+      assert.ok(path.startsWith(`OCEANCOLOUR_${region}_`) && path.endsWith(`/${variable}`));
+      assert.ok(path.includes(monthly ? '_P1M' : '_P1D'));
+    }
+    const daily = satelliteView(id, { [id]: parsed }, '').rasters;
+    assert.equal(needsMosaic(daily), region === 'GLO');
+    assert.equal(needsMosaic(satelliteView(id, { [id]: parsed }, '', 'week').rasters), true);
+    if (id === 'secchi' || id === 'kd490') {
+      assert.equal(surveyForTheme(id, true), null);
+      assert.deepEqual(satelliteView('turbidity', { [id]: parsed }, '').rasters, []);
+      assert.deepEqual(satelliteView('suspended-matter', { [id]: parsed }, '').rasters, []);
+    }
+  }
+});
+test('global tiles are clipped to the Mediterranean study envelope at different zoom levels', () => {
+  function included(lon, lat, zoom) {
+    const x = (lon + 180) / 360 * 2 ** zoom;
+    const y = (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * 2 ** zoom;
+    const col = Math.floor((x % 1) * 512), row = Math.floor((y % 1) * 512);
+    return mediterraneanTileRects(zoom, Math.floor(x), Math.floor(y))
+      .some(r => col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height);
+  }
+  for (const zoom of [2, 4, 10]) {
+    for (const [lon, lat] of [[-5, 36], [0, 39], [10.5, 34], [13, 45], [26, 36], [34, 33]]) assert.ok(included(lon, lat, zoom));
+    for (const [lon, lat] of [[-10, 36], [-3, 43.4], [0, 45], [28, 40.6], [30, 43], [34, 27], [40, 35]]) assert.ok(!included(lon, lat, zoom));
+  }
 });
 test('monthly view accepts only published completed L4 months and does not mix in daily layers', () => {
   for (const [id, config] of Object.entries(SATELLITES)) {

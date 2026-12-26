@@ -1,4 +1,4 @@
-export type SatelliteId = 'chlorophyll' | 'coastal-chlorophyll' | 'turbidity' | 'suspended-matter';
+export type SatelliteId = keyof typeof SATELLITES;
 export type SurveyId = 'beach' | 'micro' | 'seafloor' | 'chemicals' | 'discharges' | 'turbidity-samples' | 'suspended-matter-samples';
 export type ThemeId = SatelliteId | SurveyId;
 export interface Measurement { name: string; value: number; unit: string; qualifier?: string; definition?: string }
@@ -27,28 +27,46 @@ export const DAY_MS = 86400000;
 export const WEEK_COUNT = 4;
 export const MONTH_COUNT = 6;
 
-const COASTAL_DATASET = 'OCEANCOLOUR_MED_BGC_HR_L3_NRT_009_205/cmems_obs_oc_med_bgc_tur-spm-chl_nrt_l3-hr-mosaic_P1D-m_202107';
-const COASTAL_URL = 'https://data.marine.copernicus.eu/product/OCEANCOLOUR_MED_BGC_HR_L3_NRT_009_205/description';
-const MONTHLY_COAST = 'OCEANCOLOUR_MED_BGC_HR_L4_NRT_009_211/cmems_obs-oc_med_bgc-tur-spm-chl_nrt_l4-hr-mosaic_P1M-m_202511';
-const MONTHLY_BASIN = 'OCEANCOLOUR_MED_BGC_L4_NRT_009_142/cmems_obs-oc_med_bgc-plankton_nrt_l4-multi-1km_P1M_202207';
+const COAST = {
+  daily: 'OCEANCOLOUR_MED_BGC_HR_L3_NRT_009_205/cmems_obs_oc_med_bgc_tur-spm-chl_nrt_l3-hr-mosaic_P1D-m_202107',
+  monthly: 'OCEANCOLOUR_MED_BGC_HR_L4_NRT_009_211/cmems_obs-oc_med_bgc-tur-spm-chl_nrt_l4-hr-mosaic_P1M-m_202511',
+};
+const GLOBAL_TRANSPARENCY = {
+  daily: 'OCEANCOLOUR_GLO_BGC_L3_NRT_009_101/cmems_obs-oc_glo_bgc-transp_nrt_l3-multi-4km_P1D_202311',
+  monthly: 'OCEANCOLOUR_GLO_BGC_L4_NRT_009_102/cmems_obs-oc_glo_bgc-transp_nrt_l4-multi-4km_P1M_202311',
+};
+const SPM_SCALE = { unit: 'g/m³', style: 'cmap:matter,logScale,range:0.1/100', range: '0,1–100' } as const;
 export function satelliteLayer(id: SatelliteId, monthly: boolean) {
-  const layer = SATELLITES[id].layer;
-  return monthly ? `${id === 'chlorophyll' ? MONTHLY_BASIN : MONTHLY_COAST}/${layer.split('/').at(-1)}` : layer;
+  return monthly ? SATELLITES[id].monthlyLayer : SATELLITES[id].layer;
 }
 export function satelliteProductUrl(id: SatelliteId, monthly: boolean) {
   return `https://data.marine.copernicus.eu/product/${satelliteLayer(id, monthly).split('/')[0]}/description`;
 }
 export const SATELLITES = {
   chlorophyll: { layer: 'OCEANCOLOUR_MED_BGC_L3_NRT_009_141/cmems_obs-oc_med_bgc-plankton_nrt_l3-multi-1km_P1D_202211/CHL',
+    monthlyLayer: 'OCEANCOLOUR_MED_BGC_L4_NRT_009_142/cmems_obs-oc_med_bgc-plankton_nrt_l4-multi-1km_P1M_202207/CHL',
     sourceUnit: 'milligram m^-3', unit: 'mg/m³', resolution: '~1 km', style: 'cmap:algae,logScale,range:0.03/30', range: '0,03–30' },
-  'coastal-chlorophyll': { layer: `${COASTAL_DATASET}/CHL`, sourceUnit: 'mg m-3', unit: 'mg/m³', resolution: '100 m · fascia costiera',
+  'coastal-chlorophyll': { layer: `${COAST.daily}/CHL`, monthlyLayer: `${COAST.monthly}/CHL`, sourceUnit: 'mg m-3', unit: 'mg/m³', resolution: '100 m · fascia costiera',
     style: 'cmap:algae,logScale,range:0.03/30', range: '0,03–30' },
-  turbidity: { layer: `${COASTAL_DATASET}/TUR`, sourceUnit: 'FNU', unit: 'FNU', resolution: '100 m · fascia costiera',
+  turbidity: { layer: `${COAST.daily}/TUR`, monthlyLayer: `${COAST.monthly}/TUR`, sourceUnit: 'FNU', unit: 'FNU', resolution: '100 m · fascia costiera',
     style: 'cmap:solar,logScale,range:0.1/100', range: '0,1–100' },
-  'suspended-matter': { layer: `${COASTAL_DATASET}/SPM`, sourceUnit: 'g m-3', unit: 'g/m³', resolution: '100 m · fascia costiera',
-    style: 'cmap:matter,logScale,range:0.1/100', range: '0,1–100' },
+  'suspended-matter': { layer: `${COAST.daily}/SPM`, monthlyLayer: `${COAST.monthly}/SPM`,
+    sourceUnit: 'g m-3', resolution: '100 m · fascia costiera', ...SPM_SCALE },
+  'basin-suspended-matter': { layer: `${GLOBAL_TRANSPARENCY.daily}/SPM`, monthlyLayer: `${GLOBAL_TRANSPARENCY.monthly}/SPM`,
+    sourceUnit: 'g/m3', resolution: '~4 km', ...SPM_SCALE },
+  secchi: { layer: `${GLOBAL_TRANSPARENCY.daily}/ZSD`, monthlyLayer: `${GLOBAL_TRANSPARENCY.monthly}/ZSD`,
+    sourceUnit: 'm', unit: 'm', resolution: '~4 km', style: 'cmap:viridis,logScale,range:1/80', range: '1–80' },
+  kd490: { layer: 'OCEANCOLOUR_MED_BGC_L3_NRT_009_141/cmems_obs-oc_med_bgc-transp_nrt_l3-multi-1km_P1D_202207/KD490',
+    monthlyLayer: 'OCEANCOLOUR_MED_BGC_L4_NRT_009_142/cmems_obs-oc_med_bgc-transp_nrt_l4-multi-1km_P1M_202207/KD490',
+    sourceUnit: 'm^-1', unit: 'm⁻¹', resolution: '~1 km', style: 'cmap:dense,logScale,range:0.01/1', range: '0,01–1' },
 } as const;
 export function isSatelliteTheme(id: string): id is SatelliteId { return Object.hasOwn(SATELLITES, id); }
+
+export function satelliteSources(theme: ThemeId): SatelliteId[] {
+  if (theme === 'chlorophyll') return ['chlorophyll', 'coastal-chlorophyll'];
+  if (theme === 'suspended-matter') return ['basin-suspended-matter', 'suspended-matter'];
+  return isSatelliteTheme(theme) ? [theme] : [];
+}
 
 export const THEMES: { id: ThemeId; label: string; subtitle: string; description: string; note: string; source: string; url: string }[] = [
   { id: 'micro', label: 'Microplastiche', subtitle: 'Campioni di microlitter',
@@ -74,11 +92,19 @@ export const THEMES: { id: ThemeId; label: string; subtitle: string; description
   { id: 'turbidity', label: 'Torbidità', subtitle: 'Satellite · dettaglio a 100 m',
     description: 'Stima della torbidità dell’acqua nella fascia di circa 20 km dalla costa. La scala mostra la diffusione della luce associata alle particelle presenti in acqua.',
     note: 'Una torbidità elevata può avere cause naturali o antropiche. Il colore non identifica scarichi, plastica o batteri. Le aree trasparenti non hanno una stima valida per il periodo selezionato.',
-    source: 'Copernicus Marine · Sentinel-2', url: COASTAL_URL },
-  { id: 'suspended-matter', label: 'Materiale sospeso', subtitle: 'Satellite · dettaglio a 100 m',
-    description: 'Stima della concentrazione di materiale particolato sospeso nella fascia di circa 20 km dalla costa. I valori in g/m³ equivalgono numericamente a mg/L.',
-    note: 'Le particelle possono comprendere sedimenti e materiale organico. La misura non quantifica plastica né identifica la sorgente. Le aree trasparenti non hanno una stima valida per il periodo selezionato.',
-    source: 'Copernicus Marine · Sentinel-2', url: COASTAL_URL },
+    source: 'Copernicus Marine · Sentinel-2', url: satelliteProductUrl('turbidity', false) },
+  { id: 'suspended-matter', label: 'Materiale sospeso', subtitle: 'Satellite · bacino e costa',
+    description: 'Concentrazione stimata di particelle in sospensione, tra cui sedimenti e materia organica. Un grammo per metro cubo equivale a un milligrammo per litro.',
+    note: 'Dove disponibile, il dato Sentinel-2 a 100 m ha la precedenza nella fascia costiera di circa 20 km. GlobColour a 4 km copre il resto del bacino e colma i vuoti. Le differenze di risoluzione e di metodo possono rendere visibili i passaggi tra prodotti. La misura non identifica la fonte delle particelle.',
+    source: 'Copernicus Marine', url: satelliteProductUrl('basin-suspended-matter', false) },
+  { id: 'secchi', label: 'Trasparenza (Secchi)', subtitle: 'Satellite · profondità di Secchi',
+    description: 'Profondità stimata in metri alla quale un disco bianco immerso in acqua smetterebbe di essere visibile dalla superficie. Valori più alti indicano acqua più trasparente.',
+    note: 'Copernicus GlobColour stima la profondità di Secchi da osservazioni satellitari. La stima può differire da una misura sul posto e non indica la profondità del fondale.',
+    source: 'Copernicus Marine · GlobColour', url: satelliteProductUrl('secchi', false) },
+  { id: 'kd490', label: 'Luce (KD490)', subtitle: 'Satellite · attenuazione della luce a 490 nm',
+    description: 'Il coefficiente KD490 indica quanto rapidamente la luce blu-verde diminuisce con la profondità. Più è alto, meno la luce penetra in mare.',
+    note: 'Si esprime in metri inversi (m⁻¹). Riguarda la luce a 490 nanometri e ha una scala distinta sia dalla profondità di Secchi sia dalla torbidità in FNU.',
+    source: 'Copernicus Marine · Mediterraneo', url: satelliteProductUrl('kd490', false) },
   { id: 'chlorophyll', label: 'Clorofilla', subtitle: 'Osservazioni satellitari',
     description: 'La clorofilla superficiale indica la presenza di fitoplancton. Il prodotto del bacino ha una risoluzione di circa 1 km, quello costiero di 100 m. A parità di data o di mese, il dettaglio costiero ha priorità. La scala di colori è la stessa.',
     note: 'Le aree trasparenti possono essere prive di osservazioni valide, anche per nuvole. La clorofilla non identifica specie tossiche e non determina la balneabilità.',
@@ -132,7 +158,7 @@ export function satelliteTileUrl(layer: string, date: string, style: string = SA
 
 /** Weekly windows end on the latest published day and never overlap. */
 export function satelliteView(theme: ThemeId, data: Partial<Record<SatelliteId, SatelliteData>>, requestedDate: string, period: SatellitePeriod = 'day') {
-  const ids: SatelliteId[] = theme === 'chlorophyll' ? ['chlorophyll', 'coastal-chlorophyll'] : isSatelliteTheme(theme) ? [theme] : [];
+  const ids = satelliteSources(theme);
   const datesFor = (id: SatelliteId) => {
     const item = data[id];
     if (!item || item.layer !== satelliteLayer(id, period === 'month')) return [];
@@ -147,7 +173,8 @@ export function satelliteView(theme: ThemeId, data: Partial<Record<SatelliteId, 
     ? Array.from({ length: WEEK_COUNT }, (_, i) => new Date(Date.parse(available[0]) - i * 7 * DAY_MS).toISOString())
       .filter(end => available.some(day => withinWeek(day, end)))
     : available;
-  const commonDate = period === 'day' && theme === 'chlorophyll' ? dates.find(d => ids.every(id => datesFor(id).includes(d))) : undefined;
+  const preferCommon = period === 'day' || (theme === 'suspended-matter' && period === 'month');
+  const commonDate = preferCommon && ids.length > 1 ? dates.find(d => ids.every(id => datesFor(id).includes(d))) : undefined;
   const date = dates.includes(requestedDate) ? requestedDate : commonDate ?? dates[0];
   const rasters = ids.flatMap(id => {
     const item = data[id];

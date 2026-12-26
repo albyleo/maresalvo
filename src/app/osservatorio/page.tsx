@@ -5,7 +5,7 @@ import manifest from '../../../public/data/observatory/manifest.json';
 
 export const metadata: Metadata = {
   title: 'Osservatorio del Mediterraneo',
-  description: 'Clorofilla, torbidità e materiale sospeso da satellite. Ultime campagne su rifiuti, microplastiche, contaminanti e scarichi costieri, con fonti e date.',
+  description: 'Mappe satellitari di clorofilla, torbidità, materiale sospeso, profondità di Secchi e KD490. Campagne su rifiuti, microplastiche, contaminanti e scarichi costieri.',
 };
 
 export default function ObservatoryPage() {

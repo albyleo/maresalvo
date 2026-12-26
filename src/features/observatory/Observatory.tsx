@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { LocateFixed, RefreshCw, X, SlidersHorizontal, ChevronDown } from 'lucide-react';
 import { ProtectedAreaDetails } from './ProtectedAreaDetails';
 import type { ProtectedAreaSelection } from './protected-areas';
-import { displayDate, periodLabel, satelliteLayer, satelliteProductUrl, satelliteView, surveyForTheme, filterObservations, isCompletedSatelliteMonth,
+import { displayDate, periodLabel, satelliteLayer, satelliteProductUrl, satelliteSources, satelliteView, surveyForTheme, filterObservations, isCompletedSatelliteMonth,
   isSatelliteRecent, isSatelliteTheme, SATELLITES, THEMES, type ObservationFeature, type SatellitePeriod, type SatelliteId,
   type SatelliteData, type SurveyData, type SurveyManifest, type ThemeId } from './data';
 
@@ -51,6 +51,8 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
   const definition = THEMES.find(t => t.id === theme)!;
   const surveyId = surveyForTheme(theme, fieldMeasurements);
   const satelliteTheme = surveyId === null;
+  const sources = satelliteTheme ? satelliteSources(theme) : [];
+  const hasFieldData = theme === 'turbidity' || theme === 'suspended-matter';
   const config = isSatelliteTheme(theme) ? SATELLITES[theme] : null;
   const satelliteError = satelliteFailure?.id === theme && satelliteFailure.monthly === monthly ? satelliteFailure.message : '';
   const meta = surveyId ? manifest[surveyId] : null;
@@ -75,7 +77,7 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
     const refresh = async () => {
       if (pending) return;
       pending = true;
-      const ids: SatelliteId[] = theme === 'chlorophyll' ? ['chlorophyll', 'coastal-chlorophyll'] : [theme];
+      const ids = satelliteSources(theme);
       const results = await Promise.allSettled(ids.map(async id => {
         const response = await fetch(`/api/osservatorio/satellite?v=4&theme=${encodeURIComponent(id)}&period=${monthly ? 'month' : 'day'}`, { signal: controller.signal });
         const data: SatelliteData & { error?: string } = await response.json();
@@ -111,8 +113,12 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
   const { dates: availableDates, date: satelliteDate, rasters: raster } = useMemo(
     () => satelliteView(satelliteTheme ? theme : 'beach', satelliteResult, date, period), [theme, satelliteTheme, satelliteResult, date, period]);
   const satellite = raster.length ? satelliteResult[raster[0].id] : undefined;
-  const satelliteSource = satelliteTheme && isSatelliteTheme(theme) ? satelliteProductUrl(satellite?.id ?? theme, monthly) : definition.url;
+  const satelliteSource = sources.length ? satelliteProductUrl(satellite?.id ?? sources[0], monthly) : definition.url;
   const satelliteResolution = raster.map(item => SATELLITES[item.id].resolution).join(' + ');
+  const subtitle = fieldMeasurements ? 'Misure sul campo · ARPA regionali'
+    : sources.length > 1 && raster.length === 1
+      ? raster[0].id === sources[0] ? 'Satellite · solo dato di bacino' : 'Satellite · solo fascia costiera'
+      : definition.subtitle;
   const selected = selection.find(f => f.id === selectedId) ?? selection[0];
   const error = satelliteTheme ? satelliteError : surveyError?.id === surveyId ? surveyError.message : '';
   const loading = !error && (satelliteTheme ? !satellite : !dataset);
@@ -132,7 +138,7 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
     <section aria-label={definition.label} className="observatory-workspace">
       <div className="observatory-map-column">
         <div className="observatory-map-heading">
-          <div><p className="text-sm text-sky-100/60">{fieldMeasurements ? 'Misure sul campo · ARPA regionali' : definition.subtitle}</p><h2 className="mt-1 text-2xl text-white">{definition.label}</h2></div>
+          <div><p className="text-sm text-sky-100/60">{subtitle}</p><h2 className="mt-1 text-2xl text-white">{definition.label}</h2></div>
           {satelliteTheme ? <div className="observatory-period-options" role="group" aria-label="Intervallo satellitare">
             {(Object.keys(PERIODS) as SatellitePeriod[]).map(id => <button key={id} type="button" aria-pressed={period === id}
               onClick={() => { if (id !== period) { setPeriod(id); setDate(''); } }}>{PERIODS[id]}</button>)}
@@ -140,7 +146,7 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
             <strong className="font-medium text-white">{meta?.year}</strong></div>}
         </div>
         {satelliteTheme && <div className="observatory-period">
-          <span>{PERIOD_DESCRIPTIONS[period]}</span>
+          <span>{theme === 'suspended-matter' && period === 'week' && raster.length > 1 ? 'Priorità al dettaglio costiero' : PERIOD_DESCRIPTIONS[period]}</span>
           {satelliteDate && <label><span className="sr-only">Seleziona {period === 'day' ? 'il giorno' : monthly ? 'il mese' : 'la settimana'}</span>
             <select value={satelliteDate} onChange={event => setDate(event.target.value)}>
               {availableDates.map(d => <option key={d} value={d}>{periodLabel(d, period)}</option>)}
@@ -175,11 +181,11 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
       </div>
 
       <aside className="observatory-sidebar" aria-label="Dati e dettagli">
-        {theme !== 'chlorophyll' && <div className="observatory-filter-panel">
+        {(!satelliteTheme || hasFieldData) && <div className="observatory-filter-panel">
         <button type="button" className="observatory-filter-toggle" aria-expanded={filtersOpen} aria-controls="observatory-filters" onClick={() => setFiltersOpen(open => !open)}><SlidersHorizontal size={18}/>Filtri<ChevronDown size={18} className={filtersOpen ? 'rotate-180' : ''}/></button>
         <div id="observatory-filters" className="observatory-filters" data-mobile-open={filtersOpen}>
           {loading && <p role="status" className="text-sm text-sky-100/70">Caricamento dei filtri disponibili…</p>}
-          {(theme === 'turbidity' || theme === 'suspended-matter') && <label>Tipo di osservazione<select value={fieldMeasurements ? 'samples' : 'satellite'} onChange={e => { setFieldMeasurements(e.target.value === 'samples'); resetFilters(); setSurveyError(null); }}><option value="satellite">Satellite · Copernicus</option><option value="samples">Misure sul campo · ARPA regionali</option></select></label>}
+          {hasFieldData && <label>Tipo di osservazione<select value={fieldMeasurements ? 'samples' : 'satellite'} onChange={e => { setFieldMeasurements(e.target.value === 'samples'); resetFilters(); setSurveyError(null); }}><option value="satellite">Satellite · Copernicus</option><option value="samples">Misure sul campo · ARPA regionali</option></select></label>}
           {!satelliteTheme && dataset && <>
             {providers.length > 1 && <label>Fonte<select value={provider} onChange={e => { setProvider(e.target.value); clearSelection(); }}><option value="">Tutte le fonti</option>{providers.map(p => <option key={p}>{p}</option>)}</select></label>}
             {regions.length > 0 && <label>Regione italiana<select value={region} onChange={e => { setRegion(e.target.value); clearSelection(); }}><option value="">{fieldMeasurements ? 'Tutte le regioni disponibili' : 'Tutto il Mediterraneo'}</option>{regions.map(r => <option key={r}>{r}</option>)}</select></label>}
@@ -192,10 +198,10 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
         </div>}
         <div className="observatory-detail" tabIndex={-1}>
         {showProtected && protectedSelection && <ProtectedAreaDetails selection={protectedSelection} onClose={closeProtected}/>}
-        {theme === 'chlorophyll' && satelliteDate && <div className="mb-5 space-y-2 text-xs text-sky-100/75" aria-live="polite">
-          {(['chlorophyll', 'coastal-chlorophyll'] as const).map(id => {
+        {sources.length > 1 && satelliteDate && <div className="mb-5 space-y-2 text-xs text-sky-100/75" aria-live="polite">
+          {sources.map((id, index) => {
             const source = raster.find(item => item.id === id);
-            return <p key={id}>{id === 'chlorophyll' ? 'Bacino · ~1 km' : 'Costa · 100 m'} · {source
+            return <p key={id}>{index === 0 ? `Bacino · ${SATELLITES[id].resolution}` : 'Costa · 100 m'} · {source
               ? period === 'week' ? `${source.dates.length}/7 date pubblicate` : periodLabel(satelliteDate, period) : 'non disponibile nel periodo'}</p>;
           })}
         </div>}
@@ -216,14 +222,22 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
             {satellite.legend && <div role="img" aria-label={`Scala ${definition.label}: ${config.range} ${config.unit}`}>
               <div className="h-4 w-full border border-white/20" style={{ background: `linear-gradient(to right, ${satellite.legend.colors.join(',')})` }}/>
               <div className="mt-2 flex justify-between text-sm tabular-nums text-sky-100/80">{[satellite.legend.min, Math.sqrt(satellite.legend.min * satellite.legend.max), satellite.legend.max].map(value => <span key={value}>{new Intl.NumberFormat('it-IT', { maximumSignificantDigits: 3 }).format(value)}</span>)}</div>
+              {(theme === 'secchi' || theme === 'kd490') && <div className="mt-1 flex justify-between text-xs text-sky-100/75">
+                <span>{theme === 'secchi' ? 'Meno trasparente' : 'Più luce in profondità'}</span>
+                <span>{theme === 'secchi' ? 'Più trasparente' : 'Meno luce in profondità'}</span>
+              </div>}
             </div>}
             </div>}
           {!satelliteTheme && <p className="mt-5 flex items-center gap-2 text-sm text-sky-100/75"><span className="h-3 w-3 shrink-0 rounded-full border border-white bg-[#087d8b]"/>Punto di osservazione · colore senza soglie di rischio</p>}
         </div>}
         <InfoDisclosure key={`${theme}-${fieldMeasurements}`} label="Info sul livello">{fieldMeasurements ? <><p>Ultima campagna integrata per ciascuna fonte regionale. I punti indicano prelievi o misure con sonda, con date indipendenti dal satellite. La copertura italiana è ancora parziale.</p><p>{theme === 'turbidity' ? 'Veneto e Campania: misura più vicina alla superficie entro 1 m, in FTU. Lazio: punti di prelievo superficiali in NTU. Le unità originali non sono convertite né equiparate alle FNU satellitari.' : 'Solidi sospesi in mg/L misurati su campioni d’acqua. Le schede indicano le profondità dove disponibili. Toscana e Abruzzo: dati estratti dai rapporti 2024 e verificati sulle tabelle originali, con revisione richiesta per le nuove edizioni.'} Nessuna interpolazione o soglia di rischio.</p></> : <><p>{definition.description}</p><p>{definition.note}</p></>}
-          {theme === 'chlorophyll' && <a className="underline" href={satelliteProductUrl('coastal-chlorophyll', monthly)} target="_blank" rel="noreferrer">Fonte del dettaglio costiero · Copernicus Marine</a>}
+          {sources.length > 1 && <div className="flex flex-wrap gap-x-4">
+            {sources.map((id, index) => <a key={id} className="underline" href={satelliteProductUrl(id, monthly)} target="_blank" rel="noreferrer">{index === 0 ? 'Fonte del bacino' : 'Fonte costiera'}</a>)}
+          </div>}
           {satelliteTheme && <>
-            {period === 'week' && <p>Per ciascun punto mostriamo il dato valido più recente nei sette giorni indicati. I giorni precedenti riempiono solo i vuoti. I colori non si sommano e punti vicini possono riferirsi a giorni diversi.</p>}
+            {period === 'week' && <p>{theme === 'suspended-matter'
+              ? 'Per ogni punto scegliamo il dato costiero valido più recente dei sette giorni. Se manca, usiamo il dato di bacino più recente nello stesso intervallo.'
+              : 'Per ciascun punto mostriamo il dato valido più recente nei sette giorni indicati. I giorni precedenti riempiono solo i vuoti.'} I colori non si sommano e punti vicini possono riferirsi a giorni diversi.</p>}
             {monthly && <p>Media mensile calcolata da Copernicus sulle osservazioni disponibili. Il numero di osservazioni valide può variare da punto a punto.</p>}
             <p>I valori oltre gli estremi usano il colore limite. La scala non indica soglie di rischio.</p>
           </>}
@@ -262,7 +276,13 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
       <p>Misure in mare: <a href="https://opendata.arpa.veneto.it/" target="_blank" rel="noreferrer" className="underline">ARPAV</a> e <a href="https://dati.arpacampania.it/dataset/monitoraggio-acque-marino-costiere" target="_blank" rel="noreferrer" className="underline">ARPAC Campania</a> (CC BY); <a href="https://sira.arpalazio.it/web/guest/banche-dati/visualizzazione/acqua" target="_blank" rel="noreferrer" className="underline">ARPA Lazio · SIRA</a> (CC BY 3.0 IT). Elaborazione MareSalvo: selezione delle campagne e dei prelievi superficiali, conversione delle coordinate in WGS84; unità e valori originali conservati.</p>
       <p>Solidi sospesi in Toscana: <a href="https://www.arpat.toscana.it/pubblicazione/qualita-delle-acque-destinate-alla-vita-dei-molluschi-2024/" target="_blank" rel="noreferrer" className="underline">ARPAT · rapporto molluschi 2024</a>, tabelle 1 e 4. Trascrizione e georeferenziazione MareSalvo, dati derivati distribuiti con <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer" className="underline">CC BY-NC-SA 4.0</a>, secondo le <a href="https://www.arpat.toscana.it/note-legali/" target="_blank" rel="noreferrer" className="underline">condizioni ARPAT</a>. Le nuove edizioni richiedono revisione. I campionamenti si aggiornano con l’importazione e la pubblicazione di un nuovo deploy, non a ogni visita.</p>
       <p>Solidi sospesi in Abruzzo: <a href="https://www.artaabruzzo.it/download/pubblicazioni/Relazione_Vita_Molluschi_2024_r1.pdf" target="_blank" rel="noreferrer" className="underline">ARPA Abruzzo · rapporto vita molluschi 2024</a>, tabella 1 (coordinate) e tabella 6 (misure). Estrazione MareSalvo dei dati numerici. La pubblicazione non specifica una licenza di riuso. Sei misure prive di coordinate ufficiali sono escluse; nuove edizioni soggette a revisione.</p>
-      <p>Copernicus Marine Service · Osservazioni giornaliere e mosaici di sette giorni elaborati da MareSalvo per <a className="underline" href={satelliteProductUrl('chlorophyll', false)} target="_blank" rel="noreferrer">bacino</a> e <a className="underline" href={satelliteProductUrl('turbidity', false)} target="_blank" rel="noreferrer">costa</a>. Medie mensili ufficiali per <a className="underline" href={satelliteProductUrl('chlorophyll', true)} target="_blank" rel="noreferrer">bacino</a> e <a className="underline" href={satelliteProductUrl('turbidity', true)} target="_blank" rel="noreferrer">costa</a>. Scarichi: EEA Waterbase UWWTD, edizione pubblica 2026, periodo 2022–2023. I dati EEA sono limitati all’area di studio costiera mediterranea e ai paesi presenti nella raccolta.</p>
+      <div>Copernicus Marine Service · MareSalvo compone i mosaici di sette giorni con le osservazioni giornaliere. Le medie mensili sono quelle ufficiali.
+        <ul className="mt-2 space-y-1">
+          {([['chlorophyll', 'Mediterraneo · clorofilla e KD490'], ['turbidity', 'Costa · torbidità, clorofilla e materiale sospeso'], ['secchi', 'GlobColour · Secchi e materiale sospeso']] as const).map(([id, label]) =>
+            <li key={id}>{label} · <a className="underline" href={satelliteProductUrl(id, false)} target="_blank" rel="noreferrer">giornalieri</a> · <a className="underline" href={satelliteProductUrl(id, true)} target="_blank" rel="noreferrer">mensili</a></li>)}
+        </ul>
+      </div>
+      <p>Scarichi · EEA Waterbase UWWTD, edizione pubblica 2026, periodo 2022–2023. I dati EEA sono limitati all’area di studio costiera mediterranea e ai paesi presenti nella raccolta.</p>
       <p>Rifiuti galleggianti: l’archivio satellitare 2015–2021 è escluso da questa vista aggiornata. Non è disponibile qui un flusso validato di nuove rilevazioni.</p>
       <p>Petrolio: nessun livello operativo è pubblicato. Il servizio EMSA CleanSeaNet ha accesso riservato; una rilevazione SAR richiede validazione.</p>
     </div></details>

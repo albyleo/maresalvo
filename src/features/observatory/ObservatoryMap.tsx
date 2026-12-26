@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
 import { satelliteTileUrl, type ObservationFeature, type SatelliteRaster } from './data';
-import { mosaicLoader, TILE_SIZE } from './satellite-mosaic';
+import { mosaicLoader, needsMosaic, TILE_SIZE } from './satellite-mosaic';
 import { PROTECTED_HIT_LAYERS, PROTECTED_SOURCES, protectedHit, syncProtectedLayers, type ProtectedLayers, type ProtectedAreaSelection } from './protected-areas';
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -85,7 +85,7 @@ export default function ObservatoryMap({ features, satellite, onSelect, onStatus
       if (current.satellite.length) {
         const [first] = current.satellite;
         let tile = satelliteTileUrl(first.layer, first.dates[0], first.style, true);
-        if (current.satellite.length > 1 || first.dates.length > 1) {
+        if (needsMosaic(current.satellite)) {
           protocol = `maresalvo${++protocolId}`;
           maplibregl.addProtocol(protocol, mosaicLoader(current.satellite));
           tile = `${protocol}://mosaic/{z}/{x}/{y}`;
