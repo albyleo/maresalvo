@@ -32,7 +32,7 @@ export function syncProtectedLayers(map: Map, options: ProtectedLayers) {
       attribution: 'AMP: EMODnet / EEA CDDA / UNEP-WCMC / IUCN WDPA' });
     map.addSource(PROTECTED_SOURCES[1], { type: 'geojson', data: '/data/marine-areas.geojson',
       attribution: 'Zone AMP: Regione Sardegna · Regione Siciliana · DM Porto Cesareo 12/12/1997' });
-    const anchor = map.getLayer('land-countries') ? 'land-countries' : 'observations';
+    const anchor = map.getLayer('land-countries') ? 'land-countries' : 'sample-sites';
     for (const layer of layers) map.addLayer(layer, anchor);
   }
   const opacity = Math.max(0, Math.min(0.6, options.opacity));

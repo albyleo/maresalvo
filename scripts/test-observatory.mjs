@@ -16,9 +16,36 @@ const protectedUrl = await compiled('../src/features/observatory/protected-areas
 });
 const { syncProtectedLayers, protectedHit } = await import(protectedUrl);
 const { LAND_SOURCE, syncBasemap } = await import(await compiled('../src/features/observatory/basemap.ts'));
+const { MARKERS, MAX_ZOOM, markerProperties, expandGroup, observationLayer, observationSource } =
+  await import(await compiled('../src/features/observatory/markers.ts', { './data': dataUrl }));
+
+test('all point datasets have different symbols and preserve seafloor density classes', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../public/data/observatory/manifest.json', import.meta.url), 'utf8'));
+  assert.deepEqual(Object.keys(MARKERS).sort(), Object.keys(manifest).sort());
+  assert.equal(new Set(Object.values(MARKERS).map(m => m.path)).size, Object.keys(manifest).length);
+  assert.equal(observationLayer.type, 'symbol');
+  assert.equal(observationSource.clusterMaxZoom, MAX_ZOOM);
+  assert.equal(new Set(Object.keys(manifest).map(s => markerProperties('a', s).kind)).size, Object.keys(manifest).length);
+  const pins = [null, 0, 20, 200, 500].map(density => markerProperties('a', 'seafloor', density));
+  assert.equal(new Set(pins.map(pin => pin.icon)).size, 5);
+  assert.equal(new Set(pins.map(pin => pin.site)).size, 5);
+  assert.ok(pins.every(pin => pin.id === 'a' && pin.kind === pins[0].kind));
+});
+
+test('nearby markers zoom to the split, observations at the same position open together', async () => {
+  const source = {
+    getClusterExpansionZoom: async id => id === 8 ? 7 : MAX_ZOOM + 1,
+    getClusterLeaves: async (id, count, offset) => {
+      assert.deepEqual([id, count, offset], [9, 2, 0]);
+      return [{ properties: { id: 's-1' } }, { properties: { id: 's-2' } }];
+    },
+  };
+  assert.deepEqual(await expandGroup(source, 8, 24), { zoom: 7 });
+  assert.deepEqual(await expandGroup(source, 9, 2), { ids: new Set(['s-1', 's-2']) });
+});
 
 test('land cartography loads on demand, keeps data above the base and recovers after an outage', () => {
-  const order = ['ocean', 'satellite-0', 'labels', 'observatory-amp-wms', 'observations'];
+  const order = ['ocean', 'satellite-0', 'labels', 'observatory-amp-wms', 'sample-sites', 'observations'];
   const layers = new Map(order.map(id => [id, { id }]));
   const sources = new Map();
   let requests = 0;
@@ -42,6 +69,7 @@ test('land cartography loads on demand, keeps data above the base and recovers a
   assert.ok(order.indexOf('land-water') < order.indexOf('satellite-0'));
   assert.ok(order.indexOf('land-city') > order.indexOf('satellite-0'));
   assert.ok(order.indexOf('land-city') > order.indexOf('observatory-amp-wms'));
+  assert.ok(order.indexOf('land-city') < order.indexOf('sample-sites'));
   assert.equal(order.at(-1), 'observations');
   assert.equal(layers.get('labels').layout.visibility, 'none');
   assert.equal(layers.get('ocean').layout.visibility, 'none');
@@ -53,14 +81,14 @@ test('land cartography loads on demand, keeps data above the base and recovers a
   syncBasemap(map, 'fallback');
   assert.equal(layers.get('ocean').layout.visibility, 'visible');
   assert.equal(layers.get('labels').layout.visibility, 'visible');
-  assert.deepEqual(order, ['ocean', 'satellite-0', 'labels', 'observatory-amp-wms', 'observations']);
+  assert.deepEqual(order, ['ocean', 'satellite-0', 'labels', 'observatory-amp-wms', 'sample-sites', 'observations']);
   syncBasemap(map, 'land');
   assert.equal(requests, 2);
 });
 
 test('AMP overlays load on demand, stay below observations and preserve environmental layers', () => {
   const sources = new Map([['observations', {}], ['satellite-0', { date: '2026-11-19' }]]);
-  const layers = new Map([['satellite-0', { id: 'satellite-0' }], ['labels', { id: 'labels' }], ['observations', { id: 'observations' }]]);
+  const layers = new Map([['satellite-0', { id: 'satellite-0' }], ['labels', { id: 'labels' }], ['sample-sites', { id: 'sample-sites' }], ['observations', { id: 'observations' }]]);
   const order = [...layers.keys()];
   let sourceLoads = 0;
   const map = {
@@ -78,6 +106,7 @@ test('AMP overlays load on demand, stay below observations and preserve environm
   assert.equal(sourceLoads, 2);
   assert.equal(order.at(-1), 'observations');
   assert.ok(order.indexOf('observatory-amp-wms') > order.indexOf('satellite-0'));
+  assert.ok(order.indexOf('observatory-amp-wms') < order.indexOf('sample-sites'));
   assert.equal(layers.get('observatory-amp-zones').paint['fill-opacity'], 0.2);
   syncProtectedLayers(map, { enabled: true, zones: false, opacity: 0 });
   assert.equal(layers.get('observatory-amp-zones').layout.visibility, 'none');

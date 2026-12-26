@@ -8,6 +8,7 @@ import { LocateFixed, RefreshCw, X, SlidersHorizontal, ChevronDown } from 'lucid
 import { ProtectedAreaDetails } from './ProtectedAreaDetails';
 import type { ProtectedAreaSelection } from './protected-areas';
 import type { Basemap } from './basemap';
+import { MARKERS, markerInk, PIN } from './markers';
 import { displayDate, periodLabel, satelliteLayer, satelliteProductUrl, satelliteSources, satelliteView, surveyForTheme, filterObservations, isCompletedSatelliteMonth,
   isSatelliteRecent, isSatelliteTheme, seafloorScopes, FLOOR_DENSITY, SATELLITES, THEMES, type ObservationFeature, type SatellitePeriod, type SatelliteId,
   type SatelliteData, type SurveyData, type SurveyManifest, type ThemeId } from './data';
@@ -19,6 +20,14 @@ const numberFormat = new Intl.NumberFormat('it-IT', { maximumSignificantDigits: 
 const PERIODS = { day: 'Giorno', week: '7 giorni', month: 'Mese' } as const;
 const DEPTH_LABELS: Record<string, string> = { shallow: 'Meno di 50 m', shelf: 'Da 50 a meno di 200 m', deep: 'Da 200 m' };
 const PERIOD_DESCRIPTIONS = { day: 'Osservazione giornaliera', week: 'Ultimo dato per punto', month: 'Media mensile Copernicus' };
+
+function MarkerKey({ id, color }: { id: keyof typeof MARKERS; color?: string }) {
+  const marker = MARKERS[id];
+  return <svg aria-hidden="true" viewBox="0 0 30 34" width={color ? 20 : 26} className="shrink-0" strokeLinecap="round" strokeLinejoin="round">
+    <path d={PIN} fill={color ?? marker.color} stroke="white" strokeWidth="2"/>
+    <path d={marker.path} transform="translate(5 4) scale(.83333)" fill="none" stroke={markerInk(color ?? marker.color)} strokeWidth="2.3"/>
+  </svg>;
+}
 
 export function Observatory({ manifest }: { manifest: SurveyManifest }) {
   const [theme, setTheme] = useState<ThemeId>(THEMES[0].id);
@@ -173,7 +182,7 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
           </label>}
         </div>}
         <div className="observatory-map-stage">
-          <Map key={attempt} features={features} floorScope={scope?.key} satellite={raster} basemap={basemap} onLandError={onLandError} onSelect={select} onStatus={setMapStatus} resetKey={resetKey} protectedLayers={protectedLayers} onProtectedSelect={selectProtected} onProtectedError={setProtectedError} dismissProtectedKey={dismissProtectedKey}/>
+          <Map key={attempt} features={features} surveyId={surveyId} floorScope={scope?.key} satellite={raster} basemap={basemap} onLandError={onLandError} onSelect={select} onStatus={setMapStatus} resetKey={resetKey} protectedLayers={protectedLayers} onProtectedSelect={selectProtected} onProtectedError={setProtectedError} dismissProtectedKey={dismissProtectedKey}/>
           <div className="observatory-basemap" role="group" aria-label="Carta di base">
             <button type="button" aria-pressed={basemap !== 'land'} onClick={() => setBasemap('marine')}>Mare</button>
             <button type="button" aria-pressed={basemap === 'land'} onClick={() => setBasemap('land')} title="Carta terrestre con nomi delle città">Terra</button>
@@ -191,13 +200,13 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
         {scope && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 text-xs text-sky-100">
           <strong className="font-medium">Totale · oggetti/km²</strong>
           {FLOOR_DENSITY.map(bin => <span className="flex items-center gap-1.5" key={bin.label}>
-            <span className="h-3 w-3 rounded-full border border-white" style={{ backgroundColor: bin.color }}/>{bin.label}
+            <MarkerKey id="seafloor" color={bin.color}/>{bin.label}
           </span>)}
         </div>}
         <div className="observatory-map-caption">
           <span>{satelliteTheme ? [definition.label, config?.unit, satelliteResolution].filter(Boolean).join(' · ')
             : scope ? [features.length === 1 ? '1 rilievo' : `${features.length} rilievi`, year, category, DEPTH_LABELS[depth]].filter(Boolean).join(' · ')
-            : `${features.length} osservazioni visualizzate · seleziona un punto`}</span>
+            : `${features.length} osservazioni visualizzate`}{surveyId && ' · seleziona un simbolo'}</span>
           <a href={fieldMeasurements ? '#fonti-campionamenti' : satelliteSource} target={fieldMeasurements ? undefined : '_blank'} rel="noreferrer">{fieldMeasurements ? 'Fonti ARPA e copertura' : definition.source}</a>
         </div>
         {protectedSelection && <button type="button" className="mb-4 text-sm text-sky-200 underline" onClick={() => document.querySelector('.observatory-detail')?.scrollIntoView({ block: 'start', behavior: 'instant' })}>Vedi dettagli dell’area selezionata →</button>}
@@ -248,7 +257,7 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
         </div>}
         {selected ? <div className="observatory-selection" aria-live="polite">
           <div className="flex items-start justify-between gap-3"><h3 className="text-xl text-white">{selected.properties.title}</h3><button type="button" onClick={clearSelection} aria-label="Chiudi dettagli" className="p-2"><X size={20}/></button></div>
-          {selection.length > 1 && <label className="mt-3 block text-sm">{selection.length} osservazioni in questo punto<select value={selected.id} onChange={e => setSelectedId(e.target.value)}>{selection.map((f, i) => <option key={f.id} value={f.id}>{displayDate(f.properties.observedAt)} · {f.properties.measurements[0]?.name ?? f.properties.title} · {i + 1}</option>)}</select></label>}
+          {selection.length > 1 && <label className="mt-3 block text-sm">{selection.length} osservazioni nel gruppo<select value={selected.id} onChange={e => setSelectedId(e.target.value)}>{selection.map((f, i) => <option key={f.id} value={f.id}>{displayDate(f.properties.observedAt)} · {f.properties.measurements[0]?.name ?? f.properties.title} · {i + 1}</option>)}</select></label>}
           <p className="mt-3 text-sm text-[var(--color-aqua)]">{displayDate(selected.properties.observedAt)} · {selected.properties.method}</p>
           <InfoDisclosure key={selected.id} label="Info sull’osservazione"><p>{selected.properties.details}</p></InfoDisclosure>
           <div className="observatory-measurements">{selected.properties.measurements.filter(m => !bottles || theme !== 'beach' || m.name.startsWith('Bottiglie')).map((m, i) => <div key={i}>
@@ -269,7 +278,11 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
               </div>}
             </div>}
             </div>}
-          {!satelliteTheme && !scope && <p className="mt-5 flex items-center gap-2 text-sm text-sky-100/75"><span className="h-3 w-3 shrink-0 rounded-full border border-white bg-[#087d8b]"/>Punto di osservazione · colore senza soglie di rischio</p>}
+          {surveyId && <div className="mb-4 flex items-center gap-3 text-sm text-sky-100/80">
+            <MarkerKey id={surveyId}/>
+            <div><p className="text-white">{MARKERS[surveyId].label}</p>
+              <p className="mt-1 text-xs">Il rombo indica la posizione del rilievo. Il numero indica quante osservazioni sono raggruppate.</p></div>
+          </div>}
         </div>}
         <InfoDisclosure key={`${theme}-${fieldMeasurements}`} label="Info sul livello">{fieldMeasurements ? <><p>Ultima campagna integrata per ciascuna fonte regionale. I punti indicano prelievi o misure con sonda, con date indipendenti dal satellite. La copertura italiana è ancora parziale.</p><p>{theme === 'turbidity' ? 'Veneto e Campania: misura più vicina alla superficie entro 1 m, in FTU. Lazio: punti di prelievo superficiali in NTU. Le unità originali non sono convertite né equiparate alle FNU satellitari.' : 'Solidi sospesi in mg/L misurati su campioni d’acqua. Le schede indicano le profondità dove disponibili. Toscana e Abruzzo: dati estratti dai rapporti 2024 e verificati sulle tabelle originali, con revisione richiesta per le nuove edizioni.'} Nessuna interpolazione o soglia di rischio.</p></> : <><p>{definition.description}</p><p>{definition.note}</p></>}
           {scope && <p>Il filtro per tipo seleziona i rilievi in cui compare almeno un oggetto della categoria. Il colore indica sempre la densità complessiva. I rilievi in immersione restano separati dalle stime per km². <a className="underline" href="https://podaci.ribarstvo.hr/wp-content/uploads/2025/03/Medits_Handbook_2017_version_9.pdf#page=100" target="_blank" rel="noreferrer">Codici MEDITS</a> · <a className="underline" href="https://publications.jrc.ec.europa.eu/repository/bitstream/JRC104308/lbna28317enn.pdf#page=87" target="_blank" rel="noreferrer">Codici TSG-ML</a></p>}

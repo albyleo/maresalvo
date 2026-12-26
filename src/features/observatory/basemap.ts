@@ -44,12 +44,6 @@ const places: LayerSpecification[] = [
     },
     paint: { 'text-color': '#203d51', 'text-halo-color': '#fffefa', 'text-halo-width': 1.7 },
   })),
-  // Circles do not participate in MapLibre label collisions. Reserve their
-  // space with an invisible symbol above the place labels in placement order.
-  { id: 'land-observation-space', type: 'symbol', source: 'observations',
-    layout: { 'text-field': '●', 'text-font': ['Noto Sans Regular'], 'text-size': 14,
-      'text-padding': 2, 'text-allow-overlap': true, 'text-ignore-placement': false },
-    paint: { 'text-color': 'rgba(0,0,0,0)' } },
 ];
 
 export type Basemap = 'marine' | 'land' | 'fallback';
@@ -60,7 +54,7 @@ export function syncBasemap(map: Map, mode: Basemap) {
     if (!terrestrial) return;
     map.addSource(LAND_SOURCE, { type: 'vector', url: 'https://tiles.openfreemap.org/planet' });
     for (const layer of land) map.addLayer(layer, 'ocean');
-    for (const layer of places) map.addLayer(layer, 'observations');
+    for (const layer of places) map.addLayer(layer, 'sample-sites');
   }
   for (const layer of [...land, ...places]) map.setLayoutProperty(layer.id, 'visibility', terrestrial ? 'visible' : 'none');
   for (const id of ['ocean', 'labels']) map.setLayoutProperty(id, 'visibility', terrestrial ? 'none' : 'visible');
