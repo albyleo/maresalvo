@@ -73,6 +73,11 @@ button:disabled { cursor: not-allowed; }
 .observatory-period-loading { position: absolute; bottom: 12px; right: 12px; pointer-events: none; padding: 6px 10px; font-size: 13px; color: #fff; background: #06253bea; }
 .observatory-map { width: 100%; height: min(70dvh, 760px); min-height: 430px; }
 .observatory-map-reset { position: absolute; top: 12px; left: 12px; width: 42px; height: 42px; display: grid; place-items: center; color: #173c4c; background: white; box-shadow: 0 1px 5px #0003; }
+.observatory-basemap { position: absolute; top: 12px; left: 62px; display: flex; padding: 3px; background: white; box-shadow: 0 1px 5px #0003; }
+.observatory-basemap button { height: 36px; min-width: 56px; padding: 0 10px; font-size: 13px; font-weight: 500; color: #173c4c; }
+.observatory-basemap button[aria-pressed='true'] { background: #103f55; color: white; }
+.observatory-basemap button[aria-pressed='false']:hover { background: #e4eff3; }
+.observatory-basemap button:focus-visible { outline: 2px solid #0677a1; outline-offset: 1px; }
 .observatory-map-message { margin: 8px 0; padding: 14px 16px; background: #092b46; border-left: 2px solid #b7d6c9; font-size: 14px; line-height: 1.6; color: #e7f2f8; }
 .observatory-map-caption { display: flex; flex-wrap: wrap; gap: 10px 25px; justify-content: space-between; font-size: 12px; color: #c6dce9; padding: 14px 20px 14px 0; }
 .observatory-map-caption a { text-decoration: underline; text-underline-offset: 3px; }

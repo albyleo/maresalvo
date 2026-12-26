@@ -4,13 +4,15 @@ import { useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
 import { floorColor, satelliteTileUrl, type ObservationFeature, type SatelliteRaster } from './data';
 import { mosaicLoader, needsMosaic, TILE_SIZE } from './satellite-mosaic';
+import { GLYPHS, LAND_SOURCE, syncBasemap, type Basemap } from './basemap';
 import { PROTECTED_HIT_LAYERS, PROTECTED_SOURCES, protectedHit, syncProtectedLayers, type ProtectedLayers, type ProtectedAreaSelection } from './protected-areas';
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 let protocolId = 0;
 
-export default function ObservatoryMap({ features, floorScope, satellite, onSelect, onStatus, resetKey, protectedLayers, onProtectedSelect, onProtectedError, dismissProtectedKey }: {
+export default function ObservatoryMap({ features, floorScope, satellite, basemap, onLandError, onSelect, onStatus, resetKey, protectedLayers, onProtectedSelect, onProtectedError, dismissProtectedKey }: {
   features: ObservationFeature[]; floorScope?: string; satellite: SatelliteRaster[];
+  basemap: Basemap; onLandError: () => void;
   onSelect: (features: ObservationFeature[]) => void;
   onStatus: (status: 'loading' | 'ready' | 'error') => void; resetKey: number;
   protectedLayers: ProtectedLayers; onProtectedSelect: (selection: ProtectedAreaSelection | null) => void; onProtectedError: (message: string) => void;
@@ -18,8 +20,8 @@ export default function ObservatoryMap({ features, floorScope, satellite, onSele
 }) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const latest = useRef({ features, floorScope, satellite, onSelect, onStatus, protectedLayers, onProtectedSelect, onProtectedError });
-  useEffect(() => { latest.current = { features, floorScope, satellite, onSelect, onStatus, protectedLayers, onProtectedSelect, onProtectedError }; }, [features, floorScope, satellite, onSelect, onStatus, protectedLayers, onProtectedSelect, onProtectedError]);
+  const latest = useRef({ features, floorScope, satellite, basemap, onLandError, onSelect, onStatus, protectedLayers, onProtectedSelect, onProtectedError });
+  useEffect(() => { latest.current = { features, floorScope, satellite, basemap, onLandError, onSelect, onStatus, protectedLayers, onProtectedSelect, onProtectedError }; }, [features, floorScope, satellite, basemap, onLandError, onSelect, onStatus, protectedLayers, onProtectedSelect, onProtectedError]);
 
   useEffect(() => {
     if (!container.current) return;
@@ -35,7 +37,7 @@ export default function ObservatoryMap({ features, floorScope, satellite, onSele
           'CooperativeGesturesHandler.MacHelpText': 'Usa ⌘ + rotellina per ingrandire la mappa',
           'CooperativeGesturesHandler.MobileHelpText': 'Usa due dita per spostare la mappa',
         },
-        style: { version: 8, sources: {
+        style: { version: 8, glyphs: GLYPHS, sources: {
           ocean: { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 10, attribution: 'Basemap © Esri, GEBCO, NOAA' },
           labels: { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Reference/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 10 },
           observations: { type: 'geojson', data: EMPTY },
@@ -55,6 +57,7 @@ export default function ObservatoryMap({ features, floorScope, satellite, onSele
     let protocol = '';
     let previousSatellite = '';
     let previousScope: string | undefined;
+    let scopeBounds: maplibregl.LngLatBounds | undefined;
     let ready = false;
     let userMoved = false;
     let identifyRequest: AbortController | undefined;
@@ -63,13 +66,25 @@ export default function ObservatoryMap({ features, floorScope, satellite, onSele
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
     map.on('error', event => {
       const sourceId = 'sourceId' in event ? event.sourceId : undefined;
+      if (sourceId === LAND_SOURCE || event.error?.message?.includes('tiles.openfreemap.org')) {
+        if (latest.current.basemap === 'land') latest.current.onLandError();
+        return;
+      }
+      if ((sourceId === 'ocean' || sourceId === 'labels') && latest.current.basemap === 'land') return;
       if (typeof sourceId === 'string' && PROTECTED_SOURCES.includes(sourceId)) {
         latest.current.onProtectedError('Copertura AMP parziale: un livello non è disponibile. I dati ambientali restano consultabili.');
         return;
       }
       sourceFailed = true; status('error');
     });
+    map.on('sourcedataloading', event => {
+      if (event.sourceId === LAND_SOURCE && latest.current.basemap === 'land' && !sourceFailed) status('loading');
+    });
     map.on('idle', () => { if (!sourceFailed) status('ready'); });
+    const fitView = () => {
+      if (scopeBounds) map.fitBounds(scopeBounds, { padding: 46, maxZoom: 10, duration: 0 });
+      else map.fitBounds([[-5.7, 30], [36.5, 46]], { padding: 30, duration: 0 });
+    };
     const update = () => {
       if (!ready) return;
       const current = latest.current;
@@ -85,13 +100,13 @@ export default function ObservatoryMap({ features, floorScope, satellite, onSele
       (map.getSource('observations') as maplibregl.GeoJSONSource).setData({ type: 'FeatureCollection', features: points });
       if (current.floorScope !== previousScope) {
         previousScope = current.floorScope;
+        scopeBounds = undefined;
         if (current.floorScope && points.length) {
-          const bounds = new maplibregl.LngLatBounds();
-          for (const point of points) bounds.extend(point.geometry.coordinates);
-          map.fitBounds(bounds, { padding: 46, maxZoom: 10, duration: 0 });
-        } else {
-          map.fitBounds([[-5.7, 30], [36.5, 46]], { padding: 30, duration: 0 });
+          scopeBounds = new maplibregl.LngLatBounds();
+          for (const point of points) scopeBounds.extend(point.geometry.coordinates);
         }
+        userMoved = false;
+        fitView();
       }
       const id = 'satellite-0';
       if (map.getLayer(id)) map.removeLayer(id);
@@ -110,6 +125,9 @@ export default function ObservatoryMap({ features, floorScope, satellite, onSele
         map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 1, 'raster-fade-duration': 0, 'raster-resampling': 'nearest' } }, 'labels');
       }
     };
+    const updateBasemap = () => {
+      if (ready) syncBasemap(map, latest.current.basemap);
+    };
     const updateProtected = () => {
       if (!ready) return;
       if (!latest.current.protectedLayers.enabled) identifyRequest?.abort();
@@ -117,11 +135,18 @@ export default function ObservatoryMap({ features, floorScope, satellite, onSele
     };
     map.on('load', () => {
       ready = true;
-      map.fitBounds([[-5.7, 30], [36.5, 46]], { padding: 30, duration: 0 });
+      fitView();
       update();
+      updateBasemap();
       updateProtected();
     });
     map.on('observatory:update', update);
+    map.on('observatory:basemap', updateBasemap);
+    map.on('observatory:reset', () => {
+      scopeBounds = undefined;
+      userMoved = false;
+      map.fitBounds([[-5.7, 30], [36.5, 46]], { padding: 30, duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 450 });
+    });
     map.on('observatory:protected', updateProtected);
     map.on('observatory:cancel-identify', () => identifyRequest?.abort());
     map.on('click', async event => {
@@ -153,7 +178,7 @@ export default function ObservatoryMap({ features, floorScope, satellite, onSele
     const resize = new ResizeObserver(() => {
       map.resize();
       const width = container.current?.clientWidth ?? lastWidth;
-      if (ready && !userMoved && Math.abs(width - lastWidth) > 40) map.fitBounds([[-5.7, 30], [36.5, 46]], { padding: 30, duration: 0 });
+      if (ready && !userMoved && Math.abs(width - lastWidth) > 40) fitView();
       lastWidth = width;
     });
     resize.observe(container.current);
@@ -164,10 +189,11 @@ export default function ObservatoryMap({ features, floorScope, satellite, onSele
   }, []);
 
   useEffect(() => { mapRef.current?.fire('observatory:update'); }, [features, floorScope, satellite]);
+  useEffect(() => { mapRef.current?.fire('observatory:basemap'); }, [basemap]);
   useEffect(() => { mapRef.current?.fire('observatory:protected'); }, [protectedLayers]);
   useEffect(() => { mapRef.current?.fire('observatory:cancel-identify'); }, [dismissProtectedKey]);
   useEffect(() => {
-    if (resetKey) mapRef.current?.fitBounds([[-5.7, 30], [36.5, 46]], { padding: 30, duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 450 });
+    if (resetKey) mapRef.current?.fire('observatory:reset');
   }, [resetKey]);
   return <div ref={container} className="observatory-map" aria-label="Mappa ambientale del Mediterraneo" />;
 }

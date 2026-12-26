@@ -15,6 +15,48 @@ const protectedUrl = await compiled('../src/features/observatory/protected-areas
   '../marine-map/zones': await compiled('../src/features/marine-map/zones.ts'),
 });
 const { syncProtectedLayers, protectedHit } = await import(protectedUrl);
+const { LAND_SOURCE, syncBasemap } = await import(await compiled('../src/features/observatory/basemap.ts'));
+
+test('land cartography loads on demand, keeps data above the base and recovers after an outage', () => {
+  const order = ['ocean', 'satellite-0', 'labels', 'observatory-amp-wms', 'observations'];
+  const layers = new Map(order.map(id => [id, { id }]));
+  const sources = new Map();
+  let requests = 0;
+  const map = {
+    getSource: id => sources.get(id),
+    getLayer: id => layers.get(id),
+    addSource(id, spec) { sources.set(id, spec); requests++; },
+    addLayer(layer, before) {
+      assert.ok(!layers.has(layer.id) && layers.has(before));
+      layers.set(layer.id, structuredClone(layer));
+      order.splice(order.indexOf(before), 0, layer.id);
+    },
+    setLayoutProperty(id, key, value) { (layers.get(id).layout ??= {})[key] = value; },
+    removeLayer(id) { layers.delete(id); order.splice(order.indexOf(id), 1); },
+    removeSource(id) { sources.delete(id); },
+  };
+  syncBasemap(map, 'marine');
+  assert.equal(requests, 0);
+  syncBasemap(map, 'land');
+  assert.equal(sources.get(LAND_SOURCE).url, 'https://tiles.openfreemap.org/planet');
+  assert.ok(order.indexOf('land-water') < order.indexOf('satellite-0'));
+  assert.ok(order.indexOf('land-city') > order.indexOf('satellite-0'));
+  assert.ok(order.indexOf('land-city') > order.indexOf('observatory-amp-wms'));
+  assert.equal(order.at(-1), 'observations');
+  assert.equal(layers.get('labels').layout.visibility, 'none');
+  assert.equal(layers.get('ocean').layout.visibility, 'none');
+  assert.equal(layers.get('land-city').layout['text-field'][1][1], 'name:it');
+  syncBasemap(map, 'marine');
+  assert.equal(layers.get('land-city').layout.visibility, 'none');
+  syncBasemap(map, 'land');
+  assert.equal(requests, 1);
+  syncBasemap(map, 'fallback');
+  assert.equal(layers.get('ocean').layout.visibility, 'visible');
+  assert.equal(layers.get('labels').layout.visibility, 'visible');
+  assert.deepEqual(order, ['ocean', 'satellite-0', 'labels', 'observatory-amp-wms', 'observations']);
+  syncBasemap(map, 'land');
+  assert.equal(requests, 2);
+});
 
 test('AMP overlays load on demand, stay below observations and preserve environmental layers', () => {
   const sources = new Map([['observations', {}], ['satellite-0', { date: '2026-11-19' }]]);
@@ -23,6 +65,7 @@ test('AMP overlays load on demand, stay below observations and preserve environm
   let sourceLoads = 0;
   const map = {
     getSource: id => sources.get(id),
+    getLayer: id => layers.get(id),
     addSource: (id, source) => { assert.ok(!sources.has(id)); sources.set(id, source); sourceLoads++; },
     addLayer: (layer, before) => { assert.ok(order.includes(before)); layers.set(layer.id, structuredClone(layer)); order.splice(order.indexOf(before), 0, layer.id); },
     setLayoutProperty: (id, key, value) => { const layer = layers.get(id); (layer.layout ??= {})[key] = value; },

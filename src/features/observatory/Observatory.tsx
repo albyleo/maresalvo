@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { LocateFixed, RefreshCw, X, SlidersHorizontal, ChevronDown } from 'lucide-react';
 import { ProtectedAreaDetails } from './ProtectedAreaDetails';
 import type { ProtectedAreaSelection } from './protected-areas';
+import type { Basemap } from './basemap';
 import { displayDate, periodLabel, satelliteLayer, satelliteProductUrl, satelliteSources, satelliteView, surveyForTheme, filterObservations, isCompletedSatelliteMonth,
   isSatelliteRecent, isSatelliteTheme, seafloorScopes, FLOOR_DENSITY, SATELLITES, THEMES, type ObservationFeature, type SatellitePeriod, type SatelliteId,
   type SatelliteData, type SurveyData, type SurveyManifest, type ThemeId } from './data';
@@ -44,6 +45,8 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
   const [attempt, setAttempt] = useState(0);
   const [resetKey, setResetKey] = useState(0);
   const [mapStatus, setMapStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [basemap, setBasemap] = useState<Basemap>('marine');
+  const onLandError = useCallback(() => setBasemap('fallback'), []);
   const [showProtected, setShowProtected] = useState(false);
   const [showZones, setShowZones] = useState(true);
   const [protectedOpacity, setProtectedOpacity] = useState(0.2);
@@ -170,11 +173,16 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
           </label>}
         </div>}
         <div className="observatory-map-stage">
-          <Map key={attempt} features={features} floorScope={scope?.key} satellite={raster} onSelect={select} onStatus={setMapStatus} resetKey={resetKey} protectedLayers={protectedLayers} onProtectedSelect={selectProtected} onProtectedError={setProtectedError} dismissProtectedKey={dismissProtectedKey}/>
-          {satelliteTheme && satelliteDate && mapStatus === 'loading' && <div role="status" className="observatory-period-loading">Caricamento mappa…</div>}
+          <Map key={attempt} features={features} floorScope={scope?.key} satellite={raster} basemap={basemap} onLandError={onLandError} onSelect={select} onStatus={setMapStatus} resetKey={resetKey} protectedLayers={protectedLayers} onProtectedSelect={selectProtected} onProtectedError={setProtectedError} dismissProtectedKey={dismissProtectedKey}/>
+          <div className="observatory-basemap" role="group" aria-label="Carta di base">
+            <button type="button" aria-pressed={basemap !== 'land'} onClick={() => setBasemap('marine')}>Mare</button>
+            <button type="button" aria-pressed={basemap === 'land'} onClick={() => setBasemap('land')} title="Carta terrestre con nomi delle città">Terra</button>
+          </div>
+          {(basemap === 'land' || (satelliteTheme && satelliteDate)) && mapStatus === 'loading' && <div role="status" className="observatory-period-loading">Caricamento mappa…</div>}
           <button type="button" className="observatory-map-reset" aria-label="Inquadra il Mediterraneo" title="Inquadra il Mediterraneo" onClick={() => setResetKey(k => k + 1)}><LocateFixed size={20}/></button>
         </div>
-        <MapCredits/>
+        <MapCredits terrestrial={basemap === 'land'}/>
+        {basemap === 'fallback' && <div role="status" className="observatory-map-message">Carta terrestre non disponibile. È attiva la carta marina. <button type="button" className="underline" onClick={() => setBasemap('land')}>Riprova</button></div>}
           {(loading || error || mapStatus === 'error') && <div className="observatory-map-message" role="status">
             {loading ? 'Caricamento delle osservazioni…' : error || (satelliteTheme ? 'Mappa incompleta. Alcune tessere non sono state caricate.' : 'Alcuni livelli cartografici non sono disponibili. Le schede dei dati restano consultabili.')}
             {!loading && <button type="button" onClick={() => { setSurveyError(null); setSatelliteError(null); setAttempt(n => n + 1); setResetKey(n => n + 1); }} className="mt-3 flex items-center gap-2 underline underline-offset-4"><RefreshCw size={16}/>Riprova</button>}
@@ -304,6 +312,7 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
       </InfoDisclosure>}
     </div>
     <details className="observatory-sources"><summary>Info · Fonti e attribuzioni</summary><div className="grid gap-5 pt-5 md:grid-cols-2">
+      <p>La carta terrestre usa <a className="underline" href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>, lo schema <a className="underline" href="https://openmaptiles.org/" target="_blank" rel="noreferrer">© OpenMapTiles</a> e i dati <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors (ODbL)</a>. I nomi delle località sono in italiano dove disponibili.</p>
       <p>Cartografia: Esri, GEBCO, NOAA e altri fornitori della base oceanica. AMP: EMODnet / EEA CDDA / UNEP-WCMC / IUCN WDPA. Zonazioni locali: Regione Sardegna, Regione Siciliana e DM Porto Cesareo del 12/12/1997. <a href="/data/marine-sources.json" target="_blank" rel="noreferrer" className="underline">Provenienza della cartografia AMP</a>.</p>
       <p>Campionamenti: EMODnet Chemistry, OGS e istituti originatori indicati nelle schede. Raccolte unrestricted 2026, CC BY 4.0. Data and metadata are provided by EMODnet Chemistry under the support of DG MARE, CINEA/2024/OP/0006. Nessuna superficie stimata tra i campioni.</p>
       <p>Monitoraggi italiani: <a href="https://strategiamarina.isprambiente.it/sic-sistema-informativo-centralizzato/" target="_blank" rel="noreferrer" className="underline">SIC ISPRA · dati ARPA</a>, archivio 2024–2026; l’anno del contenitore non è la data della misura. Selezione delle ultime campagne per regione e matrice, con esclusione dei record incompleti o incoerenti. Elaborazione MareSalvo: normalizzazione, filtri e georeferenziazione. <a href="https://www.isprambiente.gov.it/it/note-legali" target="_blank" rel="noreferrer" className="underline">Condizioni ISPRA</a>.</p>
