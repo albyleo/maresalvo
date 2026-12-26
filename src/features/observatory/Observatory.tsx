@@ -8,7 +8,7 @@ import { LocateFixed, RefreshCw, X, SlidersHorizontal, ChevronDown } from 'lucid
 import { ProtectedAreaDetails } from './ProtectedAreaDetails';
 import type { ProtectedAreaSelection } from './protected-areas';
 import { displayDate, periodLabel, satelliteLayer, satelliteProductUrl, satelliteSources, satelliteView, surveyForTheme, filterObservations, isCompletedSatelliteMonth,
-  isSatelliteRecent, isSatelliteTheme, SATELLITES, THEMES, type ObservationFeature, type SatellitePeriod, type SatelliteId,
+  isSatelliteRecent, isSatelliteTheme, seafloorScopes, FLOOR_DENSITY, SATELLITES, THEMES, type ObservationFeature, type SatellitePeriod, type SatelliteId,
   type SatelliteData, type SurveyData, type SurveyManifest, type ThemeId } from './data';
 
 const Map = dynamic(() => import('./ObservatoryMap'), { ssr: false,
@@ -16,6 +16,7 @@ const Map = dynamic(() => import('./ObservatoryMap'), { ssr: false,
 const NO_FEATURES: ObservationFeature[] = [];
 const numberFormat = new Intl.NumberFormat('it-IT', { maximumSignificantDigits: 6 });
 const PERIODS = { day: 'Giorno', week: '7 giorni', month: 'Mese' } as const;
+const DEPTH_LABELS: Record<string, string> = { shallow: 'Meno di 50 m', shelf: 'Da 50 a meno di 200 m', deep: 'Da 200 m' };
 const PERIOD_DESCRIPTIONS = { day: 'Osservazione giornaliera', week: 'Ultimo dato per punto', month: 'Media mensile Copernicus' };
 
 export function Observatory({ manifest }: { manifest: SurveyManifest }) {
@@ -33,6 +34,9 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
   const [region, setRegion] = useState('');
   const [provider, setProvider] = useState('');
   const [year, setYear] = useState('');
+  const [floorScope, setFloorScope] = useState('latest');
+  const [category, setCategory] = useState('');
+  const [depth, setDepth] = useState('');
   const [fieldMeasurements, setFieldMeasurements] = useState(false);
   const [visibleRows, setVisibleRows] = useState(100);
   const [selection, setSelection] = useState<ObservationFeature[]>([]);
@@ -103,10 +107,15 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
     return () => { controller.abort(); clearInterval(interval); window.removeEventListener('focus', refresh); };
   }, [theme, satelliteTheme, monthly, attempt]);
 
-  const features = useMemo(() => dataset ? filterObservations(dataset.features, {
+  const scopes = useMemo(() => theme === 'seafloor' && dataset ? seafloorScopes(dataset.features) : [], [dataset, theme]);
+  const scope = scopes.find(item => item.key === floorScope);
+  const years = scope?.years ?? meta?.years ?? [];
+  const categories = useMemo(() => [...new Set(scope?.items.flatMap(f => f.properties.measurements
+    .map(m => m.category).filter((value): value is string => !!value)))].sort((a, b) => a.localeCompare(b, 'it')), [scope]);
+  const features = useMemo(() => dataset ? filterObservations(scope?.items ?? dataset.features, {
     bottles: theme === 'beach' && bottles, substance: theme === 'chemicals' ? substance : '', matrix: theme === 'chemicals' ? matrix : '',
-    region, provider, year,
-  }) : NO_FEATURES, [dataset, theme, bottles, substance, matrix, region, provider, year]);
+    region, provider, year, category, depth,
+  }) : NO_FEATURES, [dataset, scope, theme, bottles, substance, matrix, region, provider, year, category, depth]);
   const substances = useMemo(() => [...new Set(dataset?.features.map(f => f.properties.substance).filter((s): s is string => !!s))].sort(), [dataset]);
   const regions = useMemo(() => [...new Set(dataset?.features.map(f => f.properties.region).filter((s): s is string => !!s))].sort(), [dataset]);
   const providers = useMemo(() => [...new Set(dataset?.features.map(f => f.properties.provider).filter((s): s is string => !!s))].sort(), [dataset]);
@@ -126,8 +135,8 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
   const selectProtected = useCallback((item: ProtectedAreaSelection | null) => { setProtectedSelection(item); setSelection([]); setSelectedId(''); }, []);
   const closeProtected = () => { setProtectedSelection(null); setDismissProtectedKey(k => k + 1); };
   const clearSelection = () => { setSelection([]); setSelectedId(''); };
-  const resetFilters = () => { setRegion(''); setProvider(''); setYear(''); setSubstance(''); setMatrix(''); setVisibleRows(100); clearSelection(); };
-  const choose = (id: ThemeId) => { setTheme(id); setFieldMeasurements(false); setDate(''); resetFilters(); setSurveyError(null); setMapStatus('loading'); };
+  const resetFilters = () => { setRegion(''); setProvider(''); setYear(''); setSubstance(''); setMatrix(''); setCategory(''); setDepth(''); setVisibleRows(100); clearSelection(); };
+  const choose = (id: ThemeId) => { setTheme(id); setFloorScope('latest'); setFieldMeasurements(false); setDate(''); resetFilters(); setSurveyError(null); setMapStatus('loading'); };
 
   return <>
     <label className="observatory-theme-select">Esplora un tema<select value={theme} onChange={event => choose(event.target.value as ThemeId)}>{THEMES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
@@ -142,6 +151,13 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
           {satelliteTheme ? <div className="observatory-period-options" role="group" aria-label="Intervallo satellitare">
             {(Object.keys(PERIODS) as SatellitePeriod[]).map(id => <button key={id} type="button" aria-pressed={period === id}
               onClick={() => { if (id !== period) { setPeriod(id); setDate(''); } }}>{PERIODS[id]}</button>)}
+          </div> : scope ? <div className="observatory-period floor-scope">
+            <label>Campagna e Paese<select value={floorScope} onChange={event => {
+              setFloorScope(event.target.value); resetFilters(); closeProtected();
+            }}>
+              {scopes.slice(0, 2).map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
+              <optgroup label="Ultimi rilievi per Paese">{scopes.slice(2).map(item => <option key={item.key} value={item.key}>{item.label}</option>)}</optgroup>
+            </select></label>
           </div> : <div className="text-right text-sm"><span className="block text-sky-100/60">Campagna disponibile</span>
             <strong className="font-medium text-white">{meta?.year}</strong></div>}
         </div>
@@ -154,7 +170,7 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
           </label>}
         </div>}
         <div className="observatory-map-stage">
-          <Map key={attempt} features={features} satellite={raster} onSelect={select} onStatus={setMapStatus} resetKey={resetKey} protectedLayers={protectedLayers} onProtectedSelect={selectProtected} onProtectedError={setProtectedError} dismissProtectedKey={dismissProtectedKey}/>
+          <Map key={attempt} features={features} floorScope={scope?.key} satellite={raster} onSelect={select} onStatus={setMapStatus} resetKey={resetKey} protectedLayers={protectedLayers} onProtectedSelect={selectProtected} onProtectedError={setProtectedError} dismissProtectedKey={dismissProtectedKey}/>
           {satelliteTheme && satelliteDate && mapStatus === 'loading' && <div role="status" className="observatory-period-loading">Caricamento mappa…</div>}
           <button type="button" className="observatory-map-reset" aria-label="Inquadra il Mediterraneo" title="Inquadra il Mediterraneo" onClick={() => setResetKey(k => k + 1)}><LocateFixed size={20}/></button>
         </div>
@@ -163,9 +179,17 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
             {loading ? 'Caricamento delle osservazioni…' : error || (satelliteTheme ? 'Mappa incompleta. Alcune tessere non sono state caricate.' : 'Alcuni livelli cartografici non sono disponibili. Le schede dei dati restano consultabili.')}
             {!loading && <button type="button" onClick={() => { setSurveyError(null); setSatelliteError(null); setAttempt(n => n + 1); setResetKey(n => n + 1); }} className="mt-3 flex items-center gap-2 underline underline-offset-4"><RefreshCw size={16}/>Riprova</button>}
           </div>}
-          {!loading && !error && !satelliteTheme && !features.length && <div className="observatory-map-message" role="status">Nessuna osservazione per questi filtri nell’ultima campagna disponibile.</div>}
+          {!loading && !error && !satelliteTheme && !features.length && <div className="observatory-map-message" role="status">Nessuna osservazione con questi filtri. {scope && <button type="button" className="underline" onClick={resetFilters}>Azzera filtri</button>}</div>}
+        {scope && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 text-xs text-sky-100">
+          <strong className="font-medium">Totale · oggetti/km²</strong>
+          {FLOOR_DENSITY.map(bin => <span className="flex items-center gap-1.5" key={bin.label}>
+            <span className="h-3 w-3 rounded-full border border-white" style={{ backgroundColor: bin.color }}/>{bin.label}
+          </span>)}
+        </div>}
         <div className="observatory-map-caption">
-          <span>{satelliteTheme ? [definition.label, config?.unit, satelliteResolution].filter(Boolean).join(' · ') : `${features.length} osservazioni visualizzate · seleziona un punto`}</span>
+          <span>{satelliteTheme ? [definition.label, config?.unit, satelliteResolution].filter(Boolean).join(' · ')
+            : scope ? [features.length === 1 ? '1 rilievo' : `${features.length} rilievi`, year, category, DEPTH_LABELS[depth]].filter(Boolean).join(' · ')
+            : `${features.length} osservazioni visualizzate · seleziona un punto`}</span>
           <a href={fieldMeasurements ? '#fonti-campionamenti' : satelliteSource} target={fieldMeasurements ? undefined : '_blank'} rel="noreferrer">{fieldMeasurements ? 'Fonti ARPA e copertura' : definition.source}</a>
         </div>
         {protectedSelection && <button type="button" className="mb-4 text-sm text-sky-200 underline" onClick={() => document.querySelector('.observatory-detail')?.scrollIntoView({ block: 'start', behavior: 'instant' })}>Vedi dettagli dell’area selezionata →</button>}
@@ -189,7 +213,16 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
           {!satelliteTheme && dataset && <>
             {providers.length > 1 && <label>Fonte<select value={provider} onChange={e => { setProvider(e.target.value); clearSelection(); }}><option value="">Tutte le fonti</option>{providers.map(p => <option key={p}>{p}</option>)}</select></label>}
             {regions.length > 0 && <label>Regione italiana<select value={region} onChange={e => { setRegion(e.target.value); clearSelection(); }}><option value="">{fieldMeasurements ? 'Tutte le regioni disponibili' : 'Tutto il Mediterraneo'}</option>{regions.map(r => <option key={r}>{r}</option>)}</select></label>}
-            {(meta?.years?.length ?? 0) > 1 && <label>Anno della campagna<select value={year} onChange={e => { setYear(e.target.value); clearSelection(); }}><option value="">Ultime campagne per fonte</option>{meta?.years?.map(y => <option key={y}>{y}</option>)}</select></label>}
+            {years.length > 1 && <label>Anno della campagna<select value={year} onChange={e => { setYear(e.target.value); clearSelection(); }}><option value="">{scope ? 'Tutte le annualità disponibili' : 'Ultime campagne per fonte'}</option>{years.map(y => <option key={y}>{y}</option>)}</select></label>}
+            {scope && <>
+              <label>Rilievi con presenza di<select value={category} onChange={e => { setCategory(e.target.value); clearSelection(); }}>
+                <option value="">Tutti i rilievi, inclusi gli zeri</option>{categories.map(c => <option key={c}>{c}</option>)}
+              </select></label>
+              <label>Profondità<select value={depth} onChange={e => { setDepth(e.target.value); clearSelection(); }}>
+                <option value="">Tutte le profondità</option>{Object.entries(DEPTH_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select></label>
+              {(year || category || depth) && <button type="button" className="text-left text-sm text-sky-200 underline" onClick={resetFilters}>Azzera filtri</button>}
+            </>}
           </>}
           {theme === 'beach' && <label>Tipologia<select value={bottles ? 'bottles' : 'all'} onChange={e => { setBottles(e.target.value === 'bottles'); clearSelection(); }}><option value="all">Tutti i rifiuti censiti</option><option value="bottles">Bottiglie · categorie specifiche</option></select></label>}
           {theme === 'chemicals' && <><label>Sostanza<select value={substance} onChange={e => { setSubstance(e.target.value); clearSelection(); }}><option value="">Tutte le sostanze</option>{substances.map(s => <option key={s}>{s}</option>)}</select></label>
@@ -211,7 +244,7 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
           <p className="mt-3 text-sm text-[var(--color-aqua)]">{displayDate(selected.properties.observedAt)} · {selected.properties.method}</p>
           <InfoDisclosure key={selected.id} label="Info sull’osservazione"><p>{selected.properties.details}</p></InfoDisclosure>
           <div className="observatory-measurements">{selected.properties.measurements.filter(m => !bottles || theme !== 'beach' || m.name.startsWith('Bottiglie')).map((m, i) => <div key={i}>
-            <p className="text-sm text-sky-100/80">{m.name}</p><p className="mt-1 text-xl text-white">{m.qualifier}{numberFormat.format(m.value)} <span className="text-sm text-sky-100/60">{m.unit}</span></p>
+            <p className={m.category && m.category === category ? 'text-sm font-bold text-sky-200' : 'text-sm text-sky-100/80'}>{m.name}{m.code && ` · ${m.code}`}</p><p className="mt-1 text-xl text-white">{m.qualifier}{numberFormat.format(m.value)} <span className="text-sm text-sky-100/60">{m.unit}</span></p>
             {m.definition && <details className="mt-2 text-xs text-sky-100/60"><summary>Definizione della misura</summary><p className="mt-2">{m.definition}</p></details>}
           </div>)}</div>
           <p className="mt-4 text-xs text-sky-100/60">{selected.properties.originator}</p>
@@ -228,9 +261,10 @@ export function Observatory({ manifest }: { manifest: SurveyManifest }) {
               </div>}
             </div>}
             </div>}
-          {!satelliteTheme && <p className="mt-5 flex items-center gap-2 text-sm text-sky-100/75"><span className="h-3 w-3 shrink-0 rounded-full border border-white bg-[#087d8b]"/>Punto di osservazione · colore senza soglie di rischio</p>}
+          {!satelliteTheme && !scope && <p className="mt-5 flex items-center gap-2 text-sm text-sky-100/75"><span className="h-3 w-3 shrink-0 rounded-full border border-white bg-[#087d8b]"/>Punto di osservazione · colore senza soglie di rischio</p>}
         </div>}
         <InfoDisclosure key={`${theme}-${fieldMeasurements}`} label="Info sul livello">{fieldMeasurements ? <><p>Ultima campagna integrata per ciascuna fonte regionale. I punti indicano prelievi o misure con sonda, con date indipendenti dal satellite. La copertura italiana è ancora parziale.</p><p>{theme === 'turbidity' ? 'Veneto e Campania: misura più vicina alla superficie entro 1 m, in FTU. Lazio: punti di prelievo superficiali in NTU. Le unità originali non sono convertite né equiparate alle FNU satellitari.' : 'Solidi sospesi in mg/L misurati su campioni d’acqua. Le schede indicano le profondità dove disponibili. Toscana e Abruzzo: dati estratti dai rapporti 2024 e verificati sulle tabelle originali, con revisione richiesta per le nuove edizioni.'} Nessuna interpolazione o soglia di rischio.</p></> : <><p>{definition.description}</p><p>{definition.note}</p></>}
+          {scope && <p>Il filtro per tipo seleziona i rilievi in cui compare almeno un oggetto della categoria. Il colore indica sempre la densità complessiva. I rilievi in immersione restano separati dalle stime per km². <a className="underline" href="https://podaci.ribarstvo.hr/wp-content/uploads/2025/03/Medits_Handbook_2017_version_9.pdf#page=100" target="_blank" rel="noreferrer">Codici MEDITS</a> · <a className="underline" href="https://publications.jrc.ec.europa.eu/repository/bitstream/JRC104308/lbna28317enn.pdf#page=87" target="_blank" rel="noreferrer">Codici TSG-ML</a></p>}
           {sources.length > 1 && <div className="flex flex-wrap gap-x-4">
             {sources.map((id, index) => <a key={id} className="underline" href={satelliteProductUrl(id, monthly)} target="_blank" rel="noreferrer">{index === 0 ? 'Fonte del bacino' : 'Fonte costiera'}</a>)}
           </div>}

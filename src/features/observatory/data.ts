@@ -1,12 +1,13 @@
 export type SatelliteId = keyof typeof SATELLITES;
 export type SurveyId = 'beach' | 'micro' | 'seafloor' | 'chemicals' | 'discharges' | 'turbidity-samples' | 'suspended-matter-samples';
 export type ThemeId = SatelliteId | SurveyId;
-export interface Measurement { name: string; value: number; unit: string; qualifier?: string; definition?: string }
+export interface Measurement { name: string; value: number; unit: string; qualifier?: string; definition?: string; category?: string; code?: string }
 export interface Observation {
   id: string; title: string; observedAt: string; method: string; details: string;
   originator: string; sourceUrl: string; measurements: Measurement[];
   country?: string; bottles?: number | null; substance?: string; matrix?: string;
   region?: string; provider?: string;
+  depth?: number | null; density?: number | null;
 }
 export interface ObservationFeature {
   type: 'Feature'; id: string; geometry: { type: 'Point'; coordinates: [number, number] }; properties: Observation;
@@ -85,9 +86,9 @@ export const THEMES: { id: ThemeId; label: string; subtitle: string; description
     description: 'Ultimo rilievo per spiaggia nelle campagne integrate: raccolta mediterranea EMODnet e monitoraggi regionali ARPA pubblicati da ISPRA. Anni e coperture possono differire; i filtri permettono di selezionare fonte, regione e anno.',
     note: 'Il filtro bottiglie include solo categorie specifiche: esclude tappi e categorie miste. Zero significa conteggio nullo; un dato mancante resta non disponibile.',
     source: 'EMODnet · ISPRA / ARPA', url: 'https://strategiamarina.isprambiente.it/sic-sistema-informativo-centralizzato/' },
-  { id: 'seafloor', label: 'Rifiuti sul fondale', subtitle: 'Campagne scientifiche',
-    description: 'Posizioni iniziali delle trainate scientifiche nell’ultima campagna disponibile. I codici delle categorie e le unità originali accompagnano ogni osservazione.',
-    note: 'La copertura è discontinua. Questi rilievi non rappresentano tutte le reti abbandonate e non indicano la posizione attuale di un singolo oggetto.',
+  { id: 'seafloor', label: 'Rifiuti sul fondale', subtitle: 'Rilievi sul campo · EMODnet',
+    description: 'Ogni punto indica l’inizio di una trainata o di un rilievo in immersione. Di default è visibile l’anno più recente. Lo storico include l’ultima annualità per Paese, ente e attrezzo fra i dati pubblici disponibili.',
+    note: 'La densità è il numero totale di oggetti diviso per la superficie campionata, stimata moltiplicando la distanza percorsa per l’apertura della rete. I colori sono classi descrittive. I metodi di raccolta influenzano il risultato. Una rete raccolta durante un rilievo non indica una rete ancora presente.',
     source: 'EMODnet Chemistry · OGS', url: 'https://doi.org/10.13120/daf1f1d1-2346-485a-8ecd-5d923cb71400' },
   { id: 'turbidity', label: 'Torbidità', subtitle: 'Satellite · dettaglio a 100 m',
     description: 'Stima della torbidità dell’acqua nella fascia di circa 20 km dalla costa. La scala mostra la diffusione della luce associata alle particelle presenti in acqua.',
@@ -117,8 +118,36 @@ export function displayDate(date: string) {
   return Number.isNaN(value.getTime()) ? 'Data non disponibile' : new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(value);
 }
 
-export function filterObservations(features: ObservationFeature[], filters: { bottles: boolean; substance: string; matrix: string; region?: string; provider?: string; year?: string }) {
+export const FLOOR_DENSITY = [
+  { label: '0', color: '#64748b' }, { label: '>0 e <100', color: '#087d8b' },
+  { label: '100–<500', color: '#e69520' }, { label: '≥500', color: '#b5285a' },
+  { label: 'Non stimata', color: '#7054a0' },
+] as const;
+
+export function floorColor(value: number | null | undefined) {
+  return FLOOR_DENSITY[value == null ? 4 : value === 0 ? 0 : value < 100 ? 1 : value < 500 ? 2 : 3].color;
+}
+
+export function seafloorScopes(features: ObservationFeature[]) {
+  if (!features.length) return [];
+  const countries = new Intl.DisplayNames('it', { type: 'region' });
+  const group = (key: string, name: string, items: ObservationFeature[]) => {
+    const years = [...new Set(items.map(f => f.properties.observedAt.slice(0, 4)))].sort().reverse();
+    const period = years.length === 1 ? years[0] : `${years.at(-1)}–${years[0]}`;
+    return { key, label: `${name} · ${period} (${items.length})`, years, items };
+  };
+  const all = group('all', 'Tutti i rilievi', features);
+  const latest = group('latest', 'Ultima campagna', features.filter(f => f.properties.observedAt.startsWith(all.years[0])));
+  const codes = [...new Set(features.map(f => f.properties.country).filter((code): code is string => !!code))];
+  return [latest, all, ...codes.map(code => group(code, countries.of(code) ?? code, features.filter(f => f.properties.country === code)))
+    .sort((a, b) => a.label.localeCompare(b.label, 'it'))];
+}
+
+export function filterObservations(features: ObservationFeature[], filters: { bottles: boolean; substance: string; matrix: string; region?: string; provider?: string; year?: string; category?: string; depth?: string }) {
   return features.filter(f => (!filters.bottles || typeof f.properties.bottles === 'number')
+    && (!filters.category || f.properties.measurements.some(m => m.category === filters.category && m.value > 0))
+    && (!filters.depth || (f.properties.depth != null && (filters.depth === 'shallow' ? f.properties.depth < 50
+      : filters.depth === 'shelf' ? f.properties.depth >= 50 && f.properties.depth < 200 : f.properties.depth >= 200)))
     && (!filters.substance || f.properties.substance === filters.substance)
     && (!filters.matrix || f.properties.matrix === filters.matrix)
     && (!filters.region || f.properties.region === filters.region)

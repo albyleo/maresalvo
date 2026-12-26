@@ -56,7 +56,8 @@ test('AMP selection prefers a specific zone over an overlapping perimeter', () =
   assert.equal(protectedHit([perimeter]), perimeter);
   assert.equal(protectedHit([]), undefined);
 });
-const { surveyForTheme, satelliteView, isSatelliteRecent, isSatelliteTheme, SATELLITES, satelliteTileUrl, satelliteLayer, filterObservations } = await import(dataUrl);
+const { surveyForTheme, satelliteView, isSatelliteRecent, isSatelliteTheme, SATELLITES, satelliteTileUrl, satelliteLayer,
+  filterObservations, seafloorScopes, floorColor } = await import(dataUrl);
 const { orderedScenes, fillSatelliteGaps, mediterraneanTileRects, needsMosaic } = await import(await compiled('../src/features/observatory/satellite-mosaic.ts', { './data': dataUrl }));
 const satelliteUrl = await compiled('../src/features/observatory/satellite.ts', {
   './data': dataUrl, 'fast-xml-parser': import.meta.resolve('fast-xml-parser'),
@@ -298,6 +299,25 @@ test('published collections retain source/date/unit and declared campaigns, with
       }
     }
   }
+});
+
+test('seafloor separates the latest year, country records, presence and depth, including zero vs unavailable density', async () => {
+  const { features, metadata } = JSON.parse(await readFile(new URL('../public/data/observatory/seafloor.json', import.meta.url), 'utf8'));
+  const [latest, all, ...countries] = seafloorScopes(features);
+  assert.ok(latest.items.every(f => f.properties.observedAt.startsWith(metadata.years[0])));
+  assert.equal(all.items.length, metadata.count);
+  assert.equal(countries.reduce((sum, group) => sum + group.items.length, 0), metadata.count);
+  const italy = countries.find(g => g.key === 'IT');
+  assert.ok(italy.items.length && italy.items.every(f => f.properties.country === 'IT'));
+  for (const { properties: p } of all.items) {
+    assert.equal(p.measurements[0].value, p.measurements.filter(m => m.category).reduce((sum, m) => sum + m.value, 0));
+    assert.equal(p.measurements.find(m => m.unit === 'oggetti/km²')?.value ?? null, p.density);
+  }
+  const nets = filterObservations(italy.items, { category: 'Reti da pesca' });
+  assert.ok(nets.length && nets.every(f => f.properties.measurements.some(m => ['L1f', 'G51'].includes(m.code) && m.value > 0)));
+  assert.notEqual(floorColor(null), floorColor(0));
+  const depths = [null, 49, 50, 199, 200].map(depth => ({ properties: { depth } }));
+  assert.deepEqual(['shallow', 'shelf', 'deep'].map(depth => filterObservations(depths, { depth }).length), [1, 2, 1]);
 });
 
 test('regional campaigns can be filtered independently without dropping older sources globally', () => {

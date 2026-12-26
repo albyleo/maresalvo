@@ -24,6 +24,7 @@ import openpyxl
 import ispra_observatory
 import arpav_observatory
 import regional_observatory
+import seafloor_observatory
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "output/observatory"
@@ -172,23 +173,24 @@ def micro():
         return latest(list(groups.values()))
 
 
-def seafloor():
-    with ZipFile(CACHE / "seafloor.zip") as z:
-        rows = list(csv.DictReader(io.StringIO(z.read(z.namelist()[0]).decode("utf-8-sig")), delimiter="\t"))
-    groups = {}
-    for r in rows:
-        lon, lat = number(r["ShootLong"]), number(r["ShootLat"])
-        n = number(r["LT_Items"])
-        if not in_region(lon, lat) or r["CoordRefSys"] != "4326" or n is None or n < 0 or r["DataPolicy"] not in {"CB", "UN"}:
-            continue
-        key = r["SurveyCode"]
-        if key not in groups:
-            groups[key] = feature(key, lon, lat, f"Trainata {r['StNo']} / {r['HaulNo']}", r["Date"], [],
-                method=f"Campionamento {r['Gear']}", country=r["Country"], originator=f"Organizzazione EDMO {r['Originator']}",
-                details=f"Profondità: {r['Depth']} m. Posizione iniziale della trainata.", sourceUrl=SOURCES["seafloor"])
-        groups[key]["properties"]["measurements"].append({"name": f"{r['LTREF']} · {r['PARAM']}", "value": n,
-            "unit": "oggetti / trainata" if r["UnitItem"].lower() == "items/haul" else r["UnitItem"]})
-    return latest(list(groups.values()))
+def seafloor_collection():
+    path = CACHE / 'seafloor.zip'
+    url = SOURCES['seafloor']
+    features = seafloor_observatory.read(path, url, in_region)
+    dates = sorted(f['properties']['observedAt'] for f in features)
+    years = sorted({d[:4] for d in dates}, reverse=True)
+    countries = {f['properties']['country'] for f in features}
+    meta = dict(edition='EMODnet 2026 · ultima campagna per Paese, ente e attrezzo',
+                verifiedAt=datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
+                observedFrom=dates[0], observedTo=dates[-1], count=len(features), sourceUrl=url,
+                sha256=hashlib.sha256(path.read_bytes()).hexdigest(), years=years,
+                year=years[0] if len(years) == 1 else f'{years[-1]}–{years[0]}',
+                sources=[dict(provider='EMODnet', sourceUrl=url, count=len(features))])
+    print(f"Fondali EMODnet {meta['year']} · {len(features)} rilievi in {len(countries)} Paesi", flush=True)
+    for code in sorted(countries):
+        country_dates = [f['properties']['observedAt'] for f in features if f['properties']['country'] == code]
+        print(f"  {code} · {len(country_dates)} rilievi · {min(country_dates)} / {max(country_dates)}", flush=True)
+    return dict(type='FeatureCollection', metadata=meta, features=features)
 
 
 def chemicals():
@@ -347,10 +349,22 @@ def write_outputs(data):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--offline", action="store_true", help="Rebuild from already downloaded archives; retains their verification time")
-    parser.add_argument('--field-only', action='store_true', help='Update only ARPA turbidity/suspended matter; preserve other published collections')
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument('--field-only', action='store_true', help='Update only ARPA turbidity/suspended matter; preserve other published collections')
+    scope.add_argument('--seafloor-only', action='store_true', help='Update only EMODnet Mediterranean seafloor litter')
     args = parser.parse_args()
     CACHE.mkdir(parents=True, exist_ok=True)
     DEST.mkdir(parents=True, exist_ok=True)
+    if args.seafloor_only:
+        manifest = json.loads((DEST / 'manifest.json').read_text('utf-8'))
+        if not args.offline:
+            print('EMODnet: download seafloor...', flush=True)
+            with urlopen(SOURCES['seafloor'], timeout=90) as response:
+                (CACHE / 'seafloor.zip').write_bytes(response.read())
+        data = seafloor_collection()
+        manifest['seafloor'] = data['metadata']
+        write_outputs({'seafloor': data, 'manifest': manifest})
+        return
     if args.field_only:
         manifest = json.loads((DEST / 'manifest.json').read_text('utf-8'))
         report = json.loads((DEST / 'italian-sources.json').read_text('utf-8'))
@@ -381,7 +395,7 @@ def main():
     for key, features in regional.items(): field.setdefault(key, []).extend(features)
     manifest = {}
     pending = {}
-    for key, build in [("beach", beach), ("micro", micro), ("seafloor", seafloor), ("chemicals", chemicals), ("discharges", discharges)]:
+    for key, build in [("beach", beach), ("micro", micro), ("chemicals", chemicals), ("discharges", discharges)]:
         if key == "discharges" and retained_discharges is not None:
             pending[key] = retained_discharges
             manifest[key] = retained_discharges["metadata"]
@@ -412,6 +426,7 @@ def main():
         pending[key] = {"type": "FeatureCollection", "metadata": meta, "features": features}
         manifest[key] = meta
         print(key, meta["year"], len(features), flush=True)
+    pending['seafloor'] = seafloor_collection()
     pending.update(field_collections(field, arpav_report.get('archives', []) + regional_report.get('archives', [])))
     manifest.update({key: data['metadata'] for key, data in pending.items()})
     # Only publish after every importer has succeeded; fail instead of silently reverting.

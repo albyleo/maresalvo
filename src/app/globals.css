@@ -67,6 +67,8 @@ button:disabled { cursor: not-allowed; }
 .observatory-period-options button:hover { background: #ffffff0d; }
 .observatory-period { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 0 22px 14px 0; color: #c6dce9; font-size: 14px; }
 .observatory-period label { max-width: 100%; }
+.observatory-period.floor-scope { margin: 0; min-width: 0; }
+.floor-scope select { display: block; margin-top: 5px; }
 .observatory-period select { width: 100%; min-height: 44px; background: #0b2b45; border: 1px solid #60819a; border-radius: 0; padding: 8px 12px; color: #fff; font-variant-numeric: tabular-nums; }
 .observatory-period-loading { position: absolute; bottom: 12px; right: 12px; pointer-events: none; padding: 6px 10px; font-size: 13px; color: #fff; background: #06253bea; }
 .observatory-map { width: 100%; height: min(70dvh, 760px); min-height: 430px; }

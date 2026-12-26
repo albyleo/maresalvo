@@ -2,15 +2,15 @@
 
 import { useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
-import { satelliteTileUrl, type ObservationFeature, type SatelliteRaster } from './data';
+import { floorColor, satelliteTileUrl, type ObservationFeature, type SatelliteRaster } from './data';
 import { mosaicLoader, needsMosaic, TILE_SIZE } from './satellite-mosaic';
 import { PROTECTED_HIT_LAYERS, PROTECTED_SOURCES, protectedHit, syncProtectedLayers, type ProtectedLayers, type ProtectedAreaSelection } from './protected-areas';
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 let protocolId = 0;
 
-export default function ObservatoryMap({ features, satellite, onSelect, onStatus, resetKey, protectedLayers, onProtectedSelect, onProtectedError, dismissProtectedKey }: {
-  features: ObservationFeature[]; satellite: SatelliteRaster[];
+export default function ObservatoryMap({ features, floorScope, satellite, onSelect, onStatus, resetKey, protectedLayers, onProtectedSelect, onProtectedError, dismissProtectedKey }: {
+  features: ObservationFeature[]; floorScope?: string; satellite: SatelliteRaster[];
   onSelect: (features: ObservationFeature[]) => void;
   onStatus: (status: 'loading' | 'ready' | 'error') => void; resetKey: number;
   protectedLayers: ProtectedLayers; onProtectedSelect: (selection: ProtectedAreaSelection | null) => void; onProtectedError: (message: string) => void;
@@ -18,8 +18,8 @@ export default function ObservatoryMap({ features, satellite, onSelect, onStatus
 }) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const latest = useRef({ features, satellite, onSelect, onStatus, protectedLayers, onProtectedSelect, onProtectedError });
-  useEffect(() => { latest.current = { features, satellite, onSelect, onStatus, protectedLayers, onProtectedSelect, onProtectedError }; }, [features, satellite, onSelect, onStatus, protectedLayers, onProtectedSelect, onProtectedError]);
+  const latest = useRef({ features, floorScope, satellite, onSelect, onStatus, protectedLayers, onProtectedSelect, onProtectedError });
+  useEffect(() => { latest.current = { features, floorScope, satellite, onSelect, onStatus, protectedLayers, onProtectedSelect, onProtectedError }; }, [features, floorScope, satellite, onSelect, onStatus, protectedLayers, onProtectedSelect, onProtectedError]);
 
   useEffect(() => {
     if (!container.current) return;
@@ -44,7 +44,7 @@ export default function ObservatoryMap({ features, satellite, onSelect, onStatus
           { id: 'ocean', type: 'raster', source: 'ocean', paint: { 'raster-opacity': 0.85 } },
           { id: 'labels', type: 'raster', source: 'labels' },
           { id: 'observations', type: 'circle', source: 'observations', paint: {
-            'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 5, 9, 8], 'circle-color': '#087d8b',
+            'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 5, 9, 8], 'circle-color': ['coalesce', ['get', 'pointColor'], '#087d8b'],
             'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5, 'circle-opacity': 0.9,
           } },
         ] },
@@ -54,6 +54,7 @@ export default function ObservatoryMap({ features, satellite, onSelect, onStatus
     let sourceFailed = false;
     let protocol = '';
     let previousSatellite = '';
+    let previousScope: string | undefined;
     let ready = false;
     let userMoved = false;
     let identifyRequest: AbortController | undefined;
@@ -77,7 +78,21 @@ export default function ObservatoryMap({ features, satellite, onSelect, onStatus
       previousSatellite = signature;
       sourceFailed = false;
       status('loading');
-      (map.getSource('observations') as maplibregl.GeoJSONSource).setData({ type: 'FeatureCollection', features: current.features });
+      // Only the ID is needed to look up full survey details on click.
+      const points = current.features.map(({ id, geometry, properties }) => ({
+        type: 'Feature' as const, geometry, properties: { id, pointColor: current.floorScope ? floorColor(properties.density) : '#087d8b' },
+      }));
+      (map.getSource('observations') as maplibregl.GeoJSONSource).setData({ type: 'FeatureCollection', features: points });
+      if (current.floorScope !== previousScope) {
+        previousScope = current.floorScope;
+        if (current.floorScope && points.length) {
+          const bounds = new maplibregl.LngLatBounds();
+          for (const point of points) bounds.extend(point.geometry.coordinates);
+          map.fitBounds(bounds, { padding: 46, maxZoom: 10, duration: 0 });
+        } else {
+          map.fitBounds([[-5.7, 30], [36.5, 46]], { padding: 30, duration: 0 });
+        }
+      }
       const id = 'satellite-0';
       if (map.getLayer(id)) map.removeLayer(id);
       if (map.getSource(id)) map.removeSource(id);
@@ -148,7 +163,7 @@ export default function ObservatoryMap({ features, satellite, onSelect, onStatus
     };
   }, []);
 
-  useEffect(() => { mapRef.current?.fire('observatory:update'); }, [features, satellite]);
+  useEffect(() => { mapRef.current?.fire('observatory:update'); }, [features, floorScope, satellite]);
   useEffect(() => { mapRef.current?.fire('observatory:protected'); }, [protectedLayers]);
   useEffect(() => { mapRef.current?.fire('observatory:cancel-identify'); }, [dismissProtectedKey]);
   useEffect(() => {

@@ -14,6 +14,7 @@ from urllib.error import URLError
 import openpyxl
 from ispra_observatory import Workbook, beaches, chemicals, micro, numeric, position, region
 import regional_observatory as regional
+import seafloor_observatory as floor
 
 spec = importlib.util.spec_from_file_location("sync_observatory", Path(__file__).with_name("sync-observatory.py"))
 sync = importlib.util.module_from_spec(spec)
@@ -26,6 +27,43 @@ class Tables:
 
 
 STATION = {"NationalStationID": "S1", "NationalStationName": "Test", "Region": "Puglia", "Latitude": 40.3, "Longitude": 17.2}
+
+
+class SeafloorTests(unittest.TestCase):
+    row = dict(SurveyCode='test', Country='IT', Originator='12', Gear='GOC73', Date='2015-03-04',
+               ShootLong='14.2', ShootLat='42', Distance='2000', WingSpread='20', Depth='120',
+               UnitItem='Items/haul', LT_Items='2', UnitWgt='g/haul', LT_Weight='25',
+               PARAM='L1f', LTSZC='A', LTREF='MEDITS', HaulNo='2', DataPolicy='CB', CoordRefSys='4326')
+
+    def test_latest_by_originator_gear_country_excludes_restricted_surveys(self):
+        rows = [self.row, dict(self.row, SurveyCode='old', Date='2014-03-04'),
+                dict(self.row, SurveyCode='other', Date='2014-04-04', Originator='23'),
+                dict(self.row, SurveyCode='fr', Date='2022-04-04', Country='FR'),
+                dict(self.row, SurveyCode='closed', Date='2024-04-04', DataPolicy='restricted')]
+        features = floor.build(rows, 'source', sync.in_region)
+        self.assertEqual([f['id'] for f in features], ['fr', 'test', 'other'])
+
+    def test_density_size_classes_and_missing_weight(self):
+        rows = [self.row, dict(self.row, LTSZC='B', LT_Items='3', LT_Weight='')]
+        obs = floor.observation(rows, 'source')['properties']
+        self.assertEqual(obs['density'], 125)
+        self.assertEqual(obs['measurements'][0]['value'], 5)
+        self.assertEqual(obs['measurements'][-1]['category'], 'Reti da pesca')
+        self.assertEqual(obs['measurements'][-1]['value'], 5)
+        self.assertFalse(any(m['unit'] == 'g' for m in obs['measurements']))
+        for update in (dict(WingSpread=''), dict(Distance='0'), dict(Gear='DIV')):
+            self.assertIsNone(floor.observation([dict(self.row, **update)], 'source')['properties']['density'])
+
+    def test_empty_haul_flags_are_not_items_and_missing_counts_are_not_zero(self):
+        for update in (dict(PARAM='L0', LT_Items='1'), dict(LTREF='RECO_LT', PARAM='LT-TOT', LT_Items='0')):
+            obs = floor.observation([dict(self.row, **update)], 'source')['properties']
+            self.assertEqual(obs['density'], 0)
+            self.assertEqual(obs['measurements'][0]['value'], 0)
+        for update in (dict(LT_Items=''), dict(LT_Items='-1'), dict(UnitItem='kg'), dict(LT_Items='nan')):
+            with self.assertRaises(ValueError):
+                floor.observation([dict(self.row, **update)], 'source')
+        with self.assertRaises(ValueError):
+            floor.observation([self.row, self.row], 'source')
 
 
 class ImportTests(unittest.TestCase):
@@ -139,7 +177,11 @@ class DischargeDownloadTests(unittest.TestCase):
         self.enterContext(patch.object(sync.arpav_observatory, "build", return_value=({}, {})))
         self.enterContext(patch.object(sync.regional_observatory, 'build', return_value=({}, {})))
         for name in sync.SOURCES:
-            self.enterContext(patch.object(sync, name, return_value=[sync.feature(name, 17, 40, "Test", "2024-01-01", [])]))
+            if name == 'seafloor':
+                self.enterContext(patch.object(floor, 'read', return_value=[
+                    sync.feature(name, 17, 40, 'Test', '2024-01-01', [], country='IT', provider='EMODnet')]))
+            else:
+                self.enterContext(patch.object(sync, name, return_value=[sync.feature(name, 17, 40, "Test", "2024-01-01", [])]))
         sync.main()
         ispra_download.assert_called_once()
         arpav_download.assert_called_once()
@@ -148,6 +190,7 @@ class DischargeDownloadTests(unittest.TestCase):
         manifest = json.loads((sync.DEST / "manifest.json").read_text("utf-8"))
         self.assertEqual(manifest["discharges"], self.previous["metadata"])
         self.assertEqual(manifest["beach"]["count"], 1)
+        self.assertEqual(manifest["seafloor"]["count"], 1)
 
 
 class RegionalTests(unittest.TestCase):
