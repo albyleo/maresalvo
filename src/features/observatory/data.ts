@@ -20,19 +20,33 @@ export interface SurveyMetadata {
 export interface SurveyData { type: 'FeatureCollection'; metadata: SurveyMetadata; features: ObservationFeature[] }
 export type SurveyManifest = Record<SurveyId, SurveyMetadata>;
 export interface SatelliteLegend { colors: string[]; min: number; max: number }
-export interface SatelliteData { id: SatelliteId; observedAt: string; dates: string[]; checkedAt: string; layer: string; unit: string; legend?: SatelliteLegend }
+export type SatellitePeriod = 'day' | 'week' | 'month';
+export interface SatelliteData { id: SatelliteId; observedAt: string; dates: string[]; history?: string[]; checkedAt: string; layer: string; unit: string; legend?: SatelliteLegend }
+export interface SatelliteRaster { id: SatelliteId; layer: string; dates: string[]; style: string }
+export const DAY_MS = 86400000;
+export const WEEK_COUNT = 4;
+export const MONTH_COUNT = 6;
 
 const COASTAL_DATASET = 'OCEANCOLOUR_MED_BGC_HR_L3_NRT_009_205/cmems_obs_oc_med_bgc_tur-spm-chl_nrt_l3-hr-mosaic_P1D-m_202107';
 const COASTAL_URL = 'https://data.marine.copernicus.eu/product/OCEANCOLOUR_MED_BGC_HR_L3_NRT_009_205/description';
+const MONTHLY_COAST = 'OCEANCOLOUR_MED_BGC_HR_L4_NRT_009_211/cmems_obs-oc_med_bgc-tur-spm-chl_nrt_l4-hr-mosaic_P1M-m_202511';
+const MONTHLY_BASIN = 'OCEANCOLOUR_MED_BGC_L4_NRT_009_142/cmems_obs-oc_med_bgc-plankton_nrt_l4-multi-1km_P1M_202207';
+export function satelliteLayer(id: SatelliteId, monthly: boolean) {
+  const layer = SATELLITES[id].layer;
+  return monthly ? `${id === 'chlorophyll' ? MONTHLY_BASIN : MONTHLY_COAST}/${layer.split('/').at(-1)}` : layer;
+}
+export function satelliteProductUrl(id: SatelliteId, monthly: boolean) {
+  return `https://data.marine.copernicus.eu/product/${satelliteLayer(id, monthly).split('/')[0]}/description`;
+}
 export const SATELLITES = {
   chlorophyll: { layer: 'OCEANCOLOUR_MED_BGC_L3_NRT_009_141/cmems_obs-oc_med_bgc-plankton_nrt_l3-multi-1km_P1D_202211/CHL',
-    sourceUnit: 'milligram m^-3', unit: 'mg/m³', resolution: '~1 km', style: 'cmap:algae,logScale,range:0.03/30', range: '0,03–30', maxzoom: 10 },
+    sourceUnit: 'milligram m^-3', unit: 'mg/m³', resolution: '~1 km', style: 'cmap:algae,logScale,range:0.03/30', range: '0,03–30' },
   'coastal-chlorophyll': { layer: `${COASTAL_DATASET}/CHL`, sourceUnit: 'mg m-3', unit: 'mg/m³', resolution: '100 m · fascia costiera',
-    style: 'cmap:algae,logScale,range:0.03/30', range: '0,03–30', maxzoom: 12 },
+    style: 'cmap:algae,logScale,range:0.03/30', range: '0,03–30' },
   turbidity: { layer: `${COASTAL_DATASET}/TUR`, sourceUnit: 'FNU', unit: 'FNU', resolution: '100 m · fascia costiera',
-    style: 'cmap:solar,logScale,range:0.1/100', range: '0,1–100', maxzoom: 12 },
+    style: 'cmap:solar,logScale,range:0.1/100', range: '0,1–100' },
   'suspended-matter': { layer: `${COASTAL_DATASET}/SPM`, sourceUnit: 'g m-3', unit: 'g/m³', resolution: '100 m · fascia costiera',
-    style: 'cmap:matter,logScale,range:0.1/100', range: '0,1–100', maxzoom: 12 },
+    style: 'cmap:matter,logScale,range:0.1/100', range: '0,1–100' },
 } as const;
 export function isSatelliteTheme(id: string): id is SatelliteId { return Object.hasOwn(SATELLITES, id); }
 
@@ -59,14 +73,14 @@ export const THEMES: { id: ThemeId; label: string; subtitle: string; description
     source: 'EMODnet Chemistry · OGS', url: 'https://doi.org/10.13120/daf1f1d1-2346-485a-8ecd-5d923cb71400' },
   { id: 'turbidity', label: 'Torbidità', subtitle: 'Satellite · dettaglio a 100 m',
     description: 'Stima della torbidità dell’acqua nella fascia di circa 20 km dalla costa. La scala mostra la diffusione della luce associata alle particelle presenti in acqua.',
-    note: 'Una torbidità elevata può avere cause naturali o antropiche. Il colore non identifica scarichi, plastica o batteri. Le aree trasparenti non hanno una stima valida per la data selezionata.',
+    note: 'Una torbidità elevata può avere cause naturali o antropiche. Il colore non identifica scarichi, plastica o batteri. Le aree trasparenti non hanno una stima valida per il periodo selezionato.',
     source: 'Copernicus Marine · Sentinel-2', url: COASTAL_URL },
   { id: 'suspended-matter', label: 'Materiale sospeso', subtitle: 'Satellite · dettaglio a 100 m',
     description: 'Stima della concentrazione di materiale particolato sospeso nella fascia di circa 20 km dalla costa. I valori in g/m³ equivalgono numericamente a mg/L.',
-    note: 'Le particelle possono comprendere sedimenti e materiale organico. La misura non quantifica plastica né identifica la sorgente. Le aree trasparenti non hanno una stima valida per la data selezionata.',
+    note: 'Le particelle possono comprendere sedimenti e materiale organico. La misura non quantifica plastica né identifica la sorgente. Le aree trasparenti non hanno una stima valida per il periodo selezionato.',
     source: 'Copernicus Marine · Sentinel-2', url: COASTAL_URL },
   { id: 'chlorophyll', label: 'Clorofilla', subtitle: 'Osservazioni satellitari',
-    description: 'Il colore del mare racconta la presenza di fitoplancton. Clorofilla superficiale del bacino a circa 1 km, con dettaglio Sentinel-2 a 100 m nella fascia costiera. I due prodotti condividono data e scala cromatica; il dettaglio costiero si sovrappone dove disponibile, senza interpolare le zone mancanti.',
+    description: 'La clorofilla superficiale indica la presenza di fitoplancton. Il prodotto del bacino ha una risoluzione di circa 1 km, quello costiero di 100 m. A parità di data o di mese, il dettaglio costiero ha priorità. La scala di colori è la stessa.',
     note: 'Le aree trasparenti possono essere prive di osservazioni valide, anche per nuvole. La clorofilla non identifica specie tossiche e non determina la balneabilità.',
     source: 'Copernicus Marine', url: 'https://data.marine.copernicus.eu/product/OCEANCOLOUR_MED_BGC_L3_NRT_009_141/description' },
 ];
@@ -96,21 +110,49 @@ export function isSatelliteRecent(date: string, now = Date.now()) {
   return Number.isFinite(timestamp) && timestamp <= now && timestamp >= now - 7 * 86400000;
 }
 
-export function satelliteTileUrl(layer: string, date: string, style: string = SATELLITES.chlorophyll.style) {
+export function isCompletedSatelliteMonth(date: string, now = Date.now()) {
+  const time = Date.parse(date);
+  const today = new Date(now);
+  const year = today.getUTCFullYear(), month = today.getUTCMonth();
+  return Number.isFinite(time) && new Date(time).toISOString().endsWith('-01T00:00:00.000Z')
+    && time >= Date.UTC(year, month - MONTH_COUNT, 1) && time < Date.UTC(year, month, 1);
+}
+
+export function periodLabel(date: string, period: SatellitePeriod) {
+  if (period === 'day') return displayDate(date);
+  if (period === 'month') return new Intl.DateTimeFormat('it-IT', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(date));
+  return `${displayDate(new Date(Date.parse(date) - 6 * DAY_MS).toISOString())} – ${displayDate(date)}`;
+}
+
+export function satelliteTileUrl(layer: string, date: string, style: string = SATELLITES.chlorophyll.style, doubleSize = false) {
   const query = new URLSearchParams({ service: 'WMTS', version: '1.0.0', request: 'GetTile', layer,
-    tilematrixset: 'EPSG:3857', time: date, style, format: 'image/png' });
+    tilematrixset: doubleSize ? 'EPSG:3857@2x' : 'EPSG:3857', time: date, style, format: 'image/png' });
   return `https://wmts.marine.copernicus.eu/teroWmts?${query}&tilematrix={z}&tilerow={y}&tilecol={x}`;
 }
 
-/** Overlay only observations for the same day, with coastal pixels above the basin. */
-export function satelliteView(theme: ThemeId, data: Partial<Record<SatelliteId, SatelliteData>>, requestedDate: string) {
+/** Weekly windows end on the latest published day and never overlap. */
+export function satelliteView(theme: ThemeId, data: Partial<Record<SatelliteId, SatelliteData>>, requestedDate: string, period: SatellitePeriod = 'day') {
   const ids: SatelliteId[] = theme === 'chlorophyll' ? ['chlorophyll', 'coastal-chlorophyll'] : isSatelliteTheme(theme) ? [theme] : [];
-  const dates = [...new Set(ids.flatMap(id => data[id]?.dates ?? []))].sort().reverse();
-  const commonDate = theme === 'chlorophyll' ? dates.find(d => ids.every(id => data[id]?.dates.includes(d))) : undefined;
+  const datesFor = (id: SatelliteId) => {
+    const item = data[id];
+    if (!item || item.layer !== satelliteLayer(id, period === 'month')) return [];
+    return period === 'week' ? item.history ?? item.dates : item.dates;
+  };
+  const available = [...new Set(ids.flatMap(datesFor))].sort().reverse();
+  const withinWeek = (day: string, end: string) => {
+    const delta = Date.parse(end) - Date.parse(day);
+    return delta >= 0 && delta < 7 * DAY_MS;
+  };
+  const dates = period === 'week' && available.length
+    ? Array.from({ length: WEEK_COUNT }, (_, i) => new Date(Date.parse(available[0]) - i * 7 * DAY_MS).toISOString())
+      .filter(end => available.some(day => withinWeek(day, end)))
+    : available;
+  const commonDate = period === 'day' && theme === 'chlorophyll' ? dates.find(d => ids.every(id => datesFor(id).includes(d))) : undefined;
   const date = dates.includes(requestedDate) ? requestedDate : commonDate ?? dates[0];
   const rasters = ids.flatMap(id => {
     const item = data[id];
-    return item && date && item.dates.includes(date) ? [{ layer: item.layer, date, style: SATELLITES[id].style, maxzoom: SATELLITES[id].maxzoom }] : [];
+    const days = datesFor(id).filter(day => period === 'week' ? withinWeek(day, date) : day === date);
+    return item && days.length ? [{ id, layer: item.layer, dates: days, style: SATELLITES[id].style }] : [];
   });
   return { dates, date, rasters };
 }

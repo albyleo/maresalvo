@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Menu, X } from "lucide-react";
-import { APP_NAME, PUBLIC_NAV } from "@/lib/constants";
+import { APP_NAME, PROJECT_LABEL, PUBLIC_NAV } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 export function Header() {
@@ -83,7 +83,7 @@ export function Header() {
             <BrandMark className="h-10 w-10 shrink-0 text-[var(--color-aqua)]" />
             <span className="flex flex-col gap-0.5">
               <span className="text-lg font-medium text-white tracking-tight">{APP_NAME}</span>
-              <span className="text-[10px] tracking-[.08em] text-white/75">Progetto FIPASAS</span>
+              <span className="text-[10px] tracking-[.08em] text-white/75">{PROJECT_LABEL}</span>
             </span>
           </Link>
 

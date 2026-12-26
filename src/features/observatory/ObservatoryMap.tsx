@@ -2,13 +2,15 @@
 
 import { useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
-import { satelliteTileUrl, type ObservationFeature } from './data';
+import { satelliteTileUrl, type ObservationFeature, type SatelliteRaster } from './data';
+import { mosaicLoader, TILE_SIZE } from './satellite-mosaic';
 import { PROTECTED_HIT_LAYERS, PROTECTED_SOURCES, protectedHit, syncProtectedLayers, type ProtectedLayers, type ProtectedAreaSelection } from './protected-areas';
 
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
+let protocolId = 0;
 
 export default function ObservatoryMap({ features, satellite, onSelect, onStatus, resetKey, protectedLayers, onProtectedSelect, onProtectedError, dismissProtectedKey }: {
-  features: ObservationFeature[]; satellite: { layer: string; date: string; style: string; maxzoom: number }[];
+  features: ObservationFeature[]; satellite: SatelliteRaster[];
   onSelect: (features: ObservationFeature[]) => void;
   onStatus: (status: 'loading' | 'ready' | 'error') => void; resetKey: number;
   protectedLayers: ProtectedLayers; onProtectedSelect: (selection: ProtectedAreaSelection | null) => void; onProtectedError: (message: string) => void;
@@ -50,6 +52,8 @@ export default function ObservatoryMap({ features, satellite, onSelect, onStatus
     } catch { status('error'); return; }
     mapRef.current = map;
     let sourceFailed = false;
+    let protocol = '';
+    let previousSatellite = '';
     let ready = false;
     let userMoved = false;
     let identifyRequest: AbortController | undefined;
@@ -68,19 +72,28 @@ export default function ObservatoryMap({ features, satellite, onSelect, onStatus
     const update = () => {
       if (!ready) return;
       const current = latest.current;
+      const signature = JSON.stringify(current.satellite);
+      if (current.satellite.length && signature === previousSatellite) return;
+      previousSatellite = signature;
       sourceFailed = false;
       status('loading');
       (map.getSource('observations') as maplibregl.GeoJSONSource).setData({ type: 'FeatureCollection', features: current.features });
-      for (const id of ['satellite-0', 'satellite-1']) {
-        if (map.getLayer(id)) map.removeLayer(id);
-        if (map.getSource(id)) map.removeSource(id);
+      const id = 'satellite-0';
+      if (map.getLayer(id)) map.removeLayer(id);
+      if (map.getSource(id)) map.removeSource(id);
+      if (protocol) { maplibregl.removeProtocol(protocol); protocol = ''; }
+      if (current.satellite.length) {
+        const [first] = current.satellite;
+        let tile = satelliteTileUrl(first.layer, first.dates[0], first.style, true);
+        if (current.satellite.length > 1 || first.dates.length > 1) {
+          protocol = `maresalvo${++protocolId}`;
+          maplibregl.addProtocol(protocol, mosaicLoader(current.satellite));
+          tile = `${protocol}://mosaic/{z}/{x}/{y}`;
+        }
+        map.addSource(id, { type: 'raster', tiles: [tile],
+          tileSize: TILE_SIZE, maxzoom: 10, bounds: [-6, 30, 37, 46], attribution: 'Dati © Copernicus Marine Service' });
+        map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 1, 'raster-fade-duration': 0, 'raster-resampling': 'nearest' } }, 'labels');
       }
-      current.satellite.forEach((raster, index) => {
-        const id = `satellite-${index}`;
-        map.addSource(id, { type: 'raster', tiles: [satelliteTileUrl(raster.layer, raster.date, raster.style)],
-          tileSize: 256, maxzoom: raster.maxzoom, bounds: [-6, 30, 37, 46], attribution: 'Dati © Copernicus Marine Service' });
-        map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-opacity': 1, 'raster-fade-duration': 0 } }, 'labels');
-      });
     };
     const updateProtected = () => {
       if (!ready) return;
@@ -129,7 +142,10 @@ export default function ObservatoryMap({ features, satellite, onSelect, onStatus
       lastWidth = width;
     });
     resize.observe(container.current);
-    return () => { identifyRequest?.abort(); resize.disconnect(); map.remove(); mapRef.current = null; };
+    return () => {
+      identifyRequest?.abort(); resize.disconnect(); map.remove(); mapRef.current = null;
+      if (protocol) maplibregl.removeProtocol(protocol);
+    };
   }, []);
 
   useEffect(() => { mapRef.current?.fire('observatory:update'); }, [features, satellite]);

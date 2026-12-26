@@ -1,9 +1,9 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
-import { isSatelliteRecent, SATELLITES, type SatelliteData, type SatelliteId, type SatelliteLegend } from './data';
+import { DAY_MS, WEEK_COUNT, MONTH_COUNT, isCompletedSatelliteMonth, isSatelliteRecent, satelliteLayer, SATELLITES, type SatelliteData, type SatelliteId, type SatelliteLegend } from './data';
 
-export function legendUrl(id: SatelliteId) {
+export function legendUrl(id: SatelliteId, monthly = false) {
   return `https://wmts.marine.copernicus.eu/teroWmts?${new URLSearchParams({ SERVICE: 'WMTS', REQUEST: 'GetLegend',
-    LAYER: SATELLITES[id].layer, STYLE: SATELLITES[id].style, FORMAT: 'application/json' })}`;
+    LAYER: satelliteLayer(id, monthly), STYLE: SATELLITES[id].style, FORMAT: 'application/json' })}`;
 }
 
 export function parseSatelliteLegend(value: unknown, id: SatelliteId): SatelliteLegend {
@@ -19,40 +19,56 @@ export function parseSatelliteLegend(value: unknown, id: SatelliteId): Satellite
   return { min, max, colors: colors.map(rgb => `rgb(${rgb.join(',')})`) };
 }
 
-export function capabilitiesUrl(id: SatelliteId) {
-  const dataset = SATELLITES[id].layer.slice(0, SATELLITES[id].layer.lastIndexOf('/'));
+export function capabilitiesUrl(id: SatelliteId, monthly = false) {
+  const layer = satelliteLayer(id, monthly);
+  const dataset = layer.slice(0, layer.lastIndexOf('/'));
   return `https://wmts.marine.copernicus.eu/teroWmts/${dataset}?request=GetCapabilities&service=WMTS`;
 }
 
-export function parseSatelliteCapabilities(xml: string, now = Date.now(), id: SatelliteId = 'chlorophyll'): SatelliteData {
+export function parseSatelliteCapabilities(xml: string, now = Date.now(), id: SatelliteId = 'chlorophyll', monthly = false): SatelliteData {
   const config = SATELLITES[id];
   if (xml.length > 1000000 || /<!DOCTYPE|<!ENTITY/i.test(xml) || XMLValidator.validate(xml) !== true) throw new Error('Invalid capabilities');
   const parser = new XMLParser({ removeNSPrefix: true, parseTagValue: false, ignoreAttributes: false, processEntities: false });
   const root = parser.parse(xml);
   const raw = root.Capabilities?.Contents?.Layer;
   const layers = Array.isArray(raw) ? raw : [raw];
-  const layer = layers.find(l => l?.Identifier === config.layer);
+  const layer = layers.find(l => l?.Identifier === satelliteLayer(id, monthly));
   if (!layer) throw new Error('Missing satellite variable');
   const dimensions = Array.isArray(layer.Dimension) ? layer.Dimension : [layer.Dimension];
   const time = dimensions.find((d: { Identifier?: string }) => d?.Identifier === 'time');
   const latest = time?.Default;
-  if (typeof latest !== 'string' || !isSatelliteRecent(latest, now)) throw new Error('No recent satellite observations');
+  if (typeof latest !== 'string' || !Number.isFinite(Date.parse(latest)) || Date.parse(latest) > now
+    || (!monthly && !isSatelliteRecent(latest, now))) throw new Error('No recent satellite observations');
   const unit = layer.Metadata?.VariableInformation?.Unit;
   if (unit !== config.sourceUnit) throw new Error('Unexpected satellite unit');
   const ranges = Array.isArray(time.Value) ? time.Value : [time.Value];
+  const end = Date.parse(latest);
+  const start = end - (WEEK_COUNT * 7 - 1) * DAY_MS;
   const dates = new Set<string>();
+  const add = (t: number) => {
+    if (!Number.isFinite(t) || t > end || t % DAY_MS !== 0) return;
+    const iso = new Date(t).toISOString();
+    if (monthly ? isCompletedSatelliteMonth(iso, now) : t >= start) dates.add(iso);
+  };
   for (const range of ranges) {
     if (typeof range !== 'string') continue;
     const [from, to, step] = range.split('/');
     if (!to) {
-      if (isSatelliteRecent(from, now)) dates.add(new Date(from).toISOString());
-    } else if (step === 'P1D') {
-      const start = Math.max(Date.parse(from), Date.parse(latest) - 6 * 86400000);
-      for (let t = start; t <= Math.min(Date.parse(to), Date.parse(latest)); t += 86400000) {
-        if (isSatelliteRecent(new Date(t).toISOString(), now)) dates.add(new Date(t).toISOString());
+      add(Date.parse(from));
+    } else if (!monthly && step === 'P1D') {
+      for (let t = Math.max(Date.parse(from), start); t <= Math.min(Date.parse(to), end); t += DAY_MS) add(t);
+    } else if (monthly && step === 'P1M') {
+      const current = new Date(now);
+      for (let i = 1; i <= MONTH_COUNT; i++) {
+        const t = Date.UTC(current.getUTCFullYear(), current.getUTCMonth() - i, 1);
+        if (t >= Date.parse(from) && t <= Date.parse(to)) add(t);
       }
     }
   }
-  dates.add(new Date(latest).toISOString());
-  return { id, layer: layer.Identifier, observedAt: new Date(latest).toISOString(), dates: [...dates].sort().reverse(), checkedAt: new Date(now).toISOString(), unit: config.unit };
+  add(end);
+  const history = [...dates].sort().reverse();
+  if (!history.length || (!monthly && history[0] !== new Date(end).toISOString())) throw new Error('Missing observation period');
+  return { id, layer: layer.Identifier, observedAt: history[0], checkedAt: new Date(now).toISOString(), unit: config.unit,
+    dates: monthly ? history : history.filter(d => isSatelliteRecent(d, now) && Date.parse(d) > end - 7 * DAY_MS),
+    ...(!monthly && { history }) };
 }

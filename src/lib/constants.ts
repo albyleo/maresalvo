@@ -1,8 +1,9 @@
 import type { AmpFishingStatus, NavItem, UserRole } from "@/types";
 
 export const APP_NAME = "MareSalvo";
+export const PROJECT_LABEL = "Progetto FIPSAS";
 export const APP_DESCRIPTION =
-  "Progetto FIPASAS: un’iniziativa non profit per la conoscenza e la tutela del Mediterraneo.";
+  `${PROJECT_LABEL}: un’iniziativa non profit per la conoscenza e la tutela del Mediterraneo.`;
 
 export const FIPSAS_COLORS = {
   deepBlue: "#0B1D3A",

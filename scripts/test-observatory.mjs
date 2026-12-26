@@ -56,10 +56,12 @@ test('AMP selection prefers a specific zone over an overlapping perimeter', () =
   assert.equal(protectedHit([perimeter]), perimeter);
   assert.equal(protectedHit([]), undefined);
 });
-const { surveyForTheme, satelliteView, isSatelliteRecent, isSatelliteTheme, SATELLITES, satelliteTileUrl, filterObservations } = await import(dataUrl);
-const { parseSatelliteCapabilities, parseSatelliteLegend } = await import(await compiled('../src/features/observatory/satellite.ts', {
+const { surveyForTheme, satelliteView, isSatelliteRecent, isSatelliteTheme, SATELLITES, satelliteTileUrl, satelliteLayer, filterObservations } = await import(dataUrl);
+const { orderedScenes, fillSatelliteGaps } = await import(await compiled('../src/features/observatory/satellite-mosaic.ts', { './data': dataUrl }));
+const satelliteUrl = await compiled('../src/features/observatory/satellite.ts', {
   './data': dataUrl, 'fast-xml-parser': import.meta.resolve('fast-xml-parser'),
-}));
+});
+const { parseSatelliteCapabilities, parseSatelliteLegend } = await import(satelliteUrl);
 const now = Date.parse('2026-11-20T12:00:00Z');
 const layer = 'OCEANCOLOUR_MED_BGC_L3_NRT_009_141/cmems_obs-oc_med_bgc-plankton_nrt_l3-multi-1km_P1D_202211/CHL';
 function capabilities(date = '2026-11-19T00:00:00Z', unit = 'milligram m^-3') {
@@ -82,6 +84,88 @@ test('satellite tiles pin the verified date, projection and chlorophyll style', 
   assert.equal(url.searchParams.get('tilematrixset'), 'EPSG:3857');
   assert.equal(url.searchParams.get('tilematrix'), '{z}');
   assert.equal(url.searchParams.get('style'), 'cmap:algae,logScale,range:0.03/30');
+});
+test('a stale catalogue is refreshed once and stale results never reach the map', async t => {
+  const { GET } = await import(await compiled('../src/app/api/osservatorio/satellite/route.ts', {
+    '@/features/observatory/data': dataUrl, '@/features/observatory/satellite': satelliteUrl, 'next/server': import.meta.resolve('next/server.js'),
+  }));
+  const observed = new Date(Date.now() - 86400000).toISOString().slice(0, 10) + 'T00:00:00Z';
+  const bad = capabilities('2020-01-01T00:00:00Z');
+  const request = new Request('https://example.test/api/osservatorio/satellite?theme=chlorophyll');
+  const calls = [];
+  let upstream = capabilities(observed);
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.includes('GetLegend')) return Response.json({ continuous: {
+      logScale: true, clamp: true, valueMin: 0.03, valueMax: 30, variableId: 'CHL', cmapName: 'algae',
+      cmap: { colorMap: [[0, 0, 0], [255, 255, 255]] },
+    } });
+    calls.push(options.cache);
+    return new Response(options.cache === 'no-store' ? upstream : bad);
+  });
+  const result = await GET(request);
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).observedAt, new Date(observed).toISOString());
+  assert.deepEqual(calls, [undefined, 'no-store']);
+  upstream = bad;
+  assert.equal((await GET(request)).status, 503);
+  assert.equal(calls.length, 4);
+});
+test('four rolling weeks use disjoint UTC dates across month boundaries and skip gaps in the catalogue', () => {
+  const xml = capabilities().replace('2026-11-06', '2026-09-01');
+  const parsed = parseSatelliteCapabilities(xml, now);
+  assert.equal(parsed.history.length, 28);
+  assert.equal(parsed.dates.length, 6, 'daily dates still have the original freshness check');
+  const data = { chlorophyll: parsed };
+  const view = satelliteView('chlorophyll', data, '', 'week');
+  assert.deepEqual(view.dates.map(d => d.slice(0, 10)), ['2026-11-19', '2026-11-12', '2026-11-05', '2026-10-29']);
+  const covered = view.dates.flatMap(end => {
+    const days = satelliteView('chlorophyll', data, end, 'week').rasters[0].dates;
+    assert.equal(days.length, 7);
+    return days;
+  });
+  assert.deepEqual(covered, parsed.history);
+  const sparse = parseSatelliteCapabilities(xml.replace(/<Value>.*<\/Value>/, '<Value>2026-11-17T00:00:00Z</Value><Value>2026-11-17T00:00:00Z</Value><Value>2026-11-02T00:00:00Z</Value>'), now);
+  const sparseView = satelliteView('chlorophyll', { chlorophyll: sparse }, '', 'week');
+  assert.deepEqual(sparseView.dates.map(d => d.slice(0, 10)), ['2026-11-19', '2026-11-05']);
+  assert.deepEqual(sparseView.rasters[0].dates.map(d => d.slice(0, 10)), ['2026-11-19', '2026-11-17']);
+});
+test('one valid colour per pixel, newest first, coastal detail wins ties, gaps stay transparent', () => {
+  const date = '2026-11-19T00:00:00.000Z', older = '2026-11-18T00:00:00.000Z';
+  const basin = { layer, history: [date, older] };
+  const coast = { layer: satelliteLayer('coastal-chlorophyll', false), history: [older, older, date] };
+  const { rasters } = satelliteView('chlorophyll', { chlorophyll: basin, 'coastal-chlorophyll': coast }, '', 'week');
+  const scenes = orderedScenes(rasters);
+  assert.deepEqual(scenes.map(s => [s.date, s.layer]), [[date, coast.layer], [date, layer], [older, coast.layer], [older, layer]]);
+  const empty = [0, 0, 0, 0], blue = [0, 40, 100, 255], yellow = [255, 255, 0, 255], green = [4, 120, 55, 255];
+  const out = new Uint8ClampedArray(16);
+  const apply = (...pixels) => fillSatelliteGaps(out, new Uint8ClampedArray(pixels.flat()));
+  assert.equal(apply(blue, empty, empty, empty), 1);
+  assert.equal(apply(yellow, green, empty, empty), 1);
+  assert.equal(apply(yellow, yellow, blue, empty), 1);
+  assert.equal(apply(yellow, yellow, yellow, empty), 0);
+  assert.deepEqual([...out], [blue, green, blue, empty].flat());
+  assert.throws(() => apply(blue));
+});
+test('monthly view accepts only published completed L4 months and does not mix in daily layers', () => {
+  for (const [id, config] of Object.entries(SATELLITES)) {
+    const monthly = satelliteLayer(id, true);
+    const xml = capabilities('2026-11-01T00:00:00Z', config.sourceUnit).replace(layer, monthly)
+      .replace(/<Value>.*<\/Value>/, '<Value>2025-01-01T00:00:00Z/2026-11-01T00:00:00Z/P1M</Value>');
+    const parsed = parseSatelliteCapabilities(xml, now, id, true);
+    assert.equal(parsed.dates.length, 6);
+    assert.equal(parsed.observedAt, '2026-10-01T00:00:00.000Z');
+    assert.equal(parsed.dates.at(-1), '2026-05-01T00:00:00.000Z');
+    assert.throws(() => parseSatelliteCapabilities(xml, now, id));
+    assert.throws(() => parseSatelliteCapabilities(xml.replace(monthly, config.layer), now, id, true));
+    const item = { [id]: parsed };
+    assert.equal(satelliteView(id, item, '', 'week').rasters.length, 0);
+    assert.equal(satelliteView(id, item, '', 'day').rasters.length, 0);
+    const month = satelliteView(id, item, parsed.dates[1], 'month');
+    assert.deepEqual(month.rasters[0].dates, ['2026-09-01T00:00:00.000Z']);
+    assert.equal(month.rasters[0].layer, monthly);
+    const sparse = xml.replace(/<Value>.*<\/Value>/, '<Value>2026-07-01T00:00:00Z</Value><Value>2026-09-01T00:00:00Z</Value>');
+    assert.deepEqual(parseSatelliteCapabilities(sparse, now, id, true).dates.map(d => d.slice(0, 7)), ['2026-09', '2026-07']);
+  }
 });
 test('coastal variables keep independent dates, units and styles and never fall back to another layer', () => {
   const ids = ['coastal-chlorophyll', 'turbidity', 'suspended-matter'];

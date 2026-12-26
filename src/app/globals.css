@@ -55,8 +55,16 @@ button:disabled { cursor: not-allowed; }
 .observatory-themes button:hover { background: rgb(255 255 255 / .05); }
 .observatory-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 330px; border-bottom: 1px solid rgb(255 255 255 / .18); }
 .observatory-map-column { min-width: 0; }
-.observatory-map-heading { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 0 22px 20px 0; min-height: 88px; }
+.observatory-map-heading { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 0 22px 20px 0; min-height: 88px; scroll-margin-top: calc(90px + env(safe-area-inset-top, 0px)); }
 .observatory-map-stage { position: relative; background: #0b2e42; }
+.observatory-period-options { display: flex; border-bottom: 1px solid #ffffff38; }
+.observatory-period-options button { flex: 1 0 auto; min-height: 44px; margin-bottom: -1px; border-bottom: 2px solid transparent; padding: 8px 14px; color: #bed0df; font-size: 14px; }
+.observatory-period-options button[aria-pressed='true'] { border-color: #b7d6c9; color: white; }
+.observatory-period-options button:hover { background: #ffffff0d; }
+.observatory-period { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 0 22px 14px 0; color: #c6dce9; font-size: 14px; }
+.observatory-period label { max-width: 100%; }
+.observatory-period select { width: 100%; min-height: 44px; background: #0b2b45; border: 1px solid #60819a; border-radius: 0; padding: 8px 12px; color: #fff; font-variant-numeric: tabular-nums; }
+.observatory-period-loading { position: absolute; bottom: 12px; right: 12px; pointer-events: none; padding: 6px 10px; font-size: 13px; color: #fff; background: #06253bea; }
 .observatory-map { width: 100%; height: min(70dvh, 760px); min-height: 430px; }
 .observatory-map-reset { position: absolute; top: 12px; left: 12px; width: 42px; height: 42px; display: grid; place-items: center; color: #173c4c; background: white; box-shadow: 0 1px 5px #0003; }
 .observatory-map-message { margin: 8px 0; padding: 14px 16px; background: #092b46; border-left: 2px solid #b7d6c9; font-size: 14px; line-height: 1.6; color: #e7f2f8; }
@@ -97,7 +105,10 @@ button:disabled { cursor: not-allowed; }
   .observatory-map { height: clamp(320px, 55svh, 540px); min-height: 0; }
   .observatory-map-heading { flex-direction: column; align-items: stretch; gap: 12px; padding: 0 0 16px; min-height: 0; }
   .observatory-map-heading h2 { font-size: 24px; line-height: 1.25; }
-  .observatory-map-heading > div:last-child { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; text-align: left; font-size: 14px; }
+  .observatory-map-heading > div.text-right { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; text-align: left; font-size: 14px; }
+  .observatory-period { margin-right: 0; }
+  .observatory-period select { font-size: 16px; }
+  .observatory-period label { flex: 1 1 255px; }
   .observatory-themes { display: none; }
   .observatory-theme-select { display: block; margin-bottom: 12px; color: #c6dce9; font-size: 14px; }
   .observatory-provenance { grid-template-columns: 1fr; gap: 16px; }

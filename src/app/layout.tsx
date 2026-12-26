@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
-import { APP_NAME, APP_DESCRIPTION } from "@/lib/constants";
+import { APP_NAME, APP_DESCRIPTION, PROJECT_LABEL } from "@/lib/constants";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./globals.css";
 
@@ -18,7 +18,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: `${APP_NAME} — Progetto FIPASAS`,
+    default: `${APP_NAME} — ${PROJECT_LABEL}`,
     template: `%s | ${APP_NAME}`,
   },
   description: APP_DESCRIPTION,
